@@ -51,8 +51,8 @@ check that only the intended files changed.
 ## Limits to be honest about
 
 - Only files that were snapshotted beforehand can be recovered.
-- This plugin does not take snapshots automatically. If the user wants that, tell
-  them about `oops setup claude`, which changes their Claude Code settings, and
-  let them decide whether to run it.
+- This plugin does not take snapshots automatically. A snapshot exists only if
+  someone ran `oops save` first.
+- Do not install `oops` or change the user's Claude settings.
 - Snapshots stay on the same computer, so they are not a backup.
 - Do not run `oops clean` or `oops protect --remove` unless the user asks.
