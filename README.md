@@ -1,8 +1,13 @@
 # oops
 
-**Instant undo for anything an AI agent does to your files.**
+**Claude just deleted your files. Type `oops undo`.**
 
-![An agent deletes 15,000 photos. oops brings them back in under a second.](docs/demo.svg)
+![An agent told to tidy a desktop deletes 15,000 photos. Typing oops undo brings them all back.](docs/demo.gif)
+
+<sub>The agent's lines are a re-enactment. The `oops undo` output is real, from 15,000 small test files.</sub>
+
+Ctrl+Z for AI agents. Set it up once, and `oops` snapshots your files around each
+step that could change them, so there is something to go back to.
 
 An agent told to tidy a desktop
 [deleted about 15 years of family photos](https://ucstrategies.com/news/i-nearly-had-a-heart-attack-claude-ai-wipes-15000-family-photos-in-minutes/).
@@ -38,6 +43,17 @@ Prefer a Claude Code plugin? Install `oops` as above, then use this instead of
 ```
 /plugin install oops-undo --marketplace dev-adalz/oops
 ```
+
+## Isn't that what git is for?
+
+Git brings back what you committed. `oops` is for the rest:
+
+- **Files outside a repo:** your desktop, downloads, photos and documents.
+- **Files git doesn't track:** `.env`, local databases, that script you never added.
+- **Work you haven't committed**, when an agent runs `git reset --hard`.
+
+Claude Code's own `/rewind` [doesn't track](https://code.claude.com/docs/en/checkpointing#limitations)
+files that only shell commands such as `rm` and `mv` touched. `oops` does.
 
 ## When something goes wrong
 
