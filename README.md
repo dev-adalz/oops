@@ -15,8 +15,7 @@ Another [wiped a professor's syllabus and a year of lecture notes](https://www.t
 Both got their files back, but only because iCloud and Dropbox still had copies.
 Most folders have no such luck.
 
-`rm` has no recycle bin. `oops` gives you one that works for every file, folder
-and command.
+`rm` has no recycle bin. `oops` gives you one.
 
 ## Install
 
