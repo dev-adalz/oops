@@ -28,7 +28,10 @@ const (
 	defaultMaxFiles = 5_000_000
 )
 
-type Limits struct{ Bytes, Files int64 }
+type Limits struct {
+	Bytes, Files int64
+	KeepFree     int64 // disk space a snapshot must leave free
+}
 
 type SaveResult struct {
 	OK        bool     `json:"ok"`
@@ -100,7 +103,7 @@ func saveAs(kind, p, msg string, exclude []string, lim Limits) (*SaveResult, err
 		return nil, fail("bad_path", "that is oops's own storage", "pick another folder")
 	}
 	prev, prevMeta := s.latestSave(root, scope)
-	r, err := scan(root, scanOpts{store: s, exclude: exclude, scope: scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files})
+	r, err := scan(root, scanOpts{store: s, exclude: exclude, scope: scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files, keepFree: lim.KeepFree})
 	if err != nil {
 		return nil, err
 	}

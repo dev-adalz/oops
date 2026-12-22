@@ -181,7 +181,7 @@ func uiHandler(token, host string) http.Handler {
 			reply(w, nil, err)
 			return
 		}
-		o := undoOpts{path: q.Path, id: q.ID, dry: q.Dry, redo: q.Redo, limit: 60, lim: Limits{defaultMaxBytes, defaultMaxFiles}}
+		o := undoOpts{path: q.Path, id: q.ID, dry: q.Dry, redo: q.Redo, limit: 60, lim: Limits{Bytes: defaultMaxBytes, Files: defaultMaxFiles}}
 		var v any
 		var err error
 		switch {

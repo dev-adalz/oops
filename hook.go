@@ -24,6 +24,15 @@ type hookIn struct {
 
 var hookLimits = Limits{Bytes: 2e9, Files: 200_000}
 
+// minFree is what automatic snapshots leave on the disk. They run unattended, so
+// without it a long session on big, changing files could fill the disk.
+func minFree() int64 {
+	if n, err := parseSize(os.Getenv("OOPS_MIN_FREE")); err == nil {
+		return n
+	}
+	return 5e9
+}
+
 // runHook is called by Claude Code around each tool call. It never fails the
 // call. If a command that deletes or overwrites names something that could not
 // be backed up, it asks the user first.
@@ -115,6 +124,24 @@ func runHook(in io.Reader, out io.Writer) {
 	// Taken before copying starts, so this is never later than the snapshots.
 	st.Time = time.Now().UnixNano()
 	st.Snaps, failed = saveTargets(ps, nil)
+	if risky {
+		// A folder that could not be saved may hold exactly what the command
+		// names. Try that alone, so it is either saved or asked about.
+		var inner []string
+		for p := range named {
+			for q := range failed {
+				if p != q && inside(p, q) {
+					inner = append(inner, p)
+					break
+				}
+			}
+		}
+		snaps, f := saveTargets(outermost(inner), nil)
+		st.Snaps = append(st.Snaps, snaps...)
+		for p, err := range f {
+			failed[p] = err
+		}
+	}
 	if err := s.addStep(st); err != nil {
 		failed[cwd] = err
 	}
@@ -190,8 +217,9 @@ func saveTargets(ps []string, as []Target) (out []Target, failed map[string]erro
 			defer func() { <-sem }()
 			lim := hookLimits
 			if prot[p] {
-				lim = Limits{defaultMaxBytes, defaultMaxFiles}
+				lim = Limits{Bytes: defaultMaxBytes, Files: defaultMaxFiles}
 			}
+			lim.KeepFree = minFree()
 			var r *SaveResult
 			var err error
 			if as != nil {
@@ -228,7 +256,7 @@ func saveSame(t Target, lim Limits) (*SaveResult, error) {
 	prev, pm := s.latestSave(t.Root, t.Scope)
 	r := &scanResult{}
 	if _, err := os.Lstat(t.Root); err == nil {
-		if r, err = scan(t.Root, scanOpts{store: s, scope: t.Scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files}); err != nil {
+		if r, err = scan(t.Root, scanOpts{store: s, scope: t.Scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files, keepFree: lim.KeepFree}); err != nil {
 			return nil, err
 		}
 	}

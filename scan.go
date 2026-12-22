@@ -44,6 +44,7 @@ type scanOpts struct {
 	prev     []Entry
 	maxBytes int64
 	maxFiles int64
+	keepFree int64
 }
 
 type scanResult struct {
@@ -206,7 +207,14 @@ func scan(root string, o scanOpts) (*scanResult, error) {
 			return nil, fail("too_big", fmt.Sprintf("%s would need copying, over the %s limit", human(need), human(o.maxBytes)),
 				"pick a smaller folder, use --exclude, or raise --max-size (e.g. --max-size 100GB)")
 		}
-		if free, ok := freeBytes(o.store.dir); ok && need > free-free/20 {
+		free, ok := freeBytes(o.store.dir)
+		// No amounts in this message: agents hit it on every step, and hooks
+		// only stay quiet about a message they have already shown.
+		if ok && o.keepFree > 0 && need > 0 && need > free-o.keepFree {
+			return nil, fail("disk_full", fmt.Sprintf("the disk is almost full, and automatic snapshots leave %s free", human(o.keepFree)),
+				"free some space, or set OOPS_MIN_FREE lower or OOPS_HOME to a bigger disk")
+		}
+		if ok && need > free-free/20 {
 			return nil, fail("disk_full", fmt.Sprintf("needs %s but only %s is free", human(need), human(free)),
 				"free some space, or set OOPS_HOME to a bigger disk")
 		}

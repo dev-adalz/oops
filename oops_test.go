@@ -19,13 +19,14 @@ func TestMain(m *testing.M) {
 	d, _ := os.MkdirTemp("", "oops-test")
 	os.Setenv("OOPS_HOME", filepath.Join(d, "store"))
 	os.Setenv("OOPS_NO_TIDY", "1")
+	os.Setenv("OOPS_MIN_FREE", "1B") // the test machine's disk may be nearly full
 	os.Setenv("OOPS_VAULT_SOCK", filepath.Join(d, "no-vault"))
 	c := m.Run()
 	os.RemoveAll(d)
 	os.Exit(c)
 }
 
-var big = Limits{1 << 40, 1 << 40}
+var big = Limits{Bytes: 1 << 40, Files: 1 << 40}
 
 func must(t testing.TB, err error) {
 	t.Helper()

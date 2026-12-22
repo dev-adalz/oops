@@ -183,6 +183,62 @@ func TestHookAsksWhenItCannotHelp(t *testing.T) {
 	}
 }
 
+func TestAutomaticSnapshotsLeaveRoom(t *testing.T) {
+	home := realPath(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	work := home + "/work"
+	write(t, work+"/a", "one")
+	time.Sleep(50 * time.Millisecond) // files this fresh are always read again
+	a := &agent{t: t, session: "room" + home, cwd: work}
+	a.step("rm a", func() {})
+
+	t.Setenv("OOPS_MIN_FREE", "1000000T") // more than any disk has
+	if out := a.step("rm a", func() {}); out != "" {
+		t.Fatal("nothing new to copy, so nothing to say: " + out)
+	}
+	write(t, work+"/a", "one, then two")
+	in := map[string]any{"command": "./build.sh"}
+	if out := a.hook("PreToolUse", "Bash", "b1", in); !strings.Contains(out, "almost full") || strings.Contains(out, `"ask"`) {
+		t.Fatal("should warn, not ask: " + out)
+	}
+	if out := a.hook("PreToolUse", "Bash", "b2", in); out != "" {
+		t.Fatal("should warn once: " + out)
+	}
+	in["command"] = "rm " + work + "/a"
+	if out := a.hook("PreToolUse", "Bash", "b3", in); !strings.Contains(out, `"permissionDecision":"ask"`) {
+		t.Fatal("should ask before deleting what it could not copy: " + out)
+	}
+	if r, err := doSave(work, "", nil, big); err != nil || r.Unchanged {
+		t.Fatalf("a save the user asks for is not held back: %+v %v", r, err)
+	}
+}
+
+// A working folder over the limit must not leave the file being deleted uncovered.
+func TestNamedFileInAFolderTooBigToSave(t *testing.T) {
+	old := hookLimits
+	defer func() { hookLimits = old }()
+	hookLimits.Bytes = 100
+	home := realPath(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	work := home + "/work"
+	write(t, work+"/huge", strings.Repeat("x", 1000))
+	write(t, work+"/small", "small")
+	a := &agent{t: t, session: "narrow" + home, cwd: work}
+	if out := a.step("rm small", func() { os.Remove(work + "/small") }); strings.Contains(out, `"ask"`) {
+		t.Fatal("it can be saved, so there is nothing to ask: " + out)
+	}
+	_, err := undoSession("narrow"+home, true, undoOpts{lim: big})
+	must(t, err)
+	if read(work+"/small") != "small" {
+		t.Fatal("not brought back")
+	}
+	if out := a.hook("PreToolUse", "Bash", "h", map[string]any{"command": "rm huge"}); !strings.Contains(out, `"permissionDecision":"ask"`) {
+		t.Fatal("should ask: " + out)
+	}
+}
+
 func TestProtect(t *testing.T) {
 	t.Setenv("OOPS_HOME", filepath.Join(t.TempDir(), "store"))
 	d, work := realPath(t.TempDir()), realPath(t.TempDir())

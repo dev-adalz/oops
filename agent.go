@@ -73,7 +73,7 @@ func callTool(name string, raw json.RawMessage) (any, error) {
 	if (a.Path == "" && name != "list" && name != "find") || (a.Path != "" && !filepath.IsAbs(a.Path)) {
 		return nil, fail("usage", "path must be absolute", "pass the full path")
 	}
-	lim := Limits{defaultMaxBytes, defaultMaxFiles}
+	lim := Limits{Bytes: defaultMaxBytes, Files: defaultMaxFiles}
 	switch name {
 	case "save":
 		return doSave(a.Path, a.Note, a.Exclude, lim)

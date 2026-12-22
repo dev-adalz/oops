@@ -100,8 +100,14 @@ inode have not changed are not read again. Around each agent step, oops saves th
 working folder, your protected folders and any path the command names. Comparing
 the snapshots before and after shows which changes were the agent's.
 
+Unchanged files take no extra space, however many snapshots there are. A changed
+file is stored again in full: a 200 MB file edited three times takes about 800 MB.
+
 Old snapshots thin out by themselves: everything for a day, then daily for a
-month, then weekly for a year, within about 50 GB (`OOPS_MAX_STORE`).
+month, then weekly for a year. This runs about once a day and aims for 50 GB
+(`OOPS_MAX_STORE`). Snapshots from the last 24 hours are never removed, so a heavy
+day can go over that. Automatic snapshots stop, with a warning, rather than leave
+less than 5 GB of disk free (`OOPS_MIN_FREE`).
 
 ### The vault (Linux with systemd)
 

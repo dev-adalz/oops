@@ -57,7 +57,7 @@ func runDemo(out io.Writer, pause time.Duration) error {
 		})
 		return
 	}
-	lim := Limits{defaultMaxBytes, defaultMaxFiles}
+	lim := Limits{Bytes: defaultMaxBytes, Files: defaultMaxFiles}
 	say("A desktop with 15 years of family photos: %d files.\n", count())
 	say("$ oops save Desktop")
 	r, err := doSave(d, "", nil, lim)
