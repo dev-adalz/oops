@@ -354,7 +354,7 @@ func bashCompletion() string {
 	b.WriteString("  if (( COMP_CWORD == 1 )); then\n    COMPREPLY=( $(compgen -W \"")
 	b.WriteString(strings.Join(completionCommands(), " "))
 	b.WriteString("\" -- \"$cur\") )\n    return\n  fi\n  cmd=\"${COMP_WORDS[1]}\"\n")
-	b.WriteString("  if [[ \"$cur\" != -* ]]; then\n    COMPREPLY=( $(compgen -f -- \"$cur\") )\n    return\n  fi\n")
+	b.WriteString("  if [[ \"$cur\" != -* ]]; then\n    return # \"-o default\" below completes file names\n  fi\n")
 	b.WriteString("  case \"$cmd\" in\n")
 	for _, name := range completionCommands() {
 		flags := completionFlags(name)
