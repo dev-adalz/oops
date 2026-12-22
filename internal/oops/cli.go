@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 const help = `oops - instant undo for anything an AI agent does to your files
 

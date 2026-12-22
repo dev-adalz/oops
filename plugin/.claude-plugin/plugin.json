@@ -1,7 +1,7 @@
 {
   "name": "oops-undo",
   "displayName": "Oops Undo",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Undo for files an AI agent deletes or changes, shell commands included. Snapshots around every step, so you can revert the agent and keep your own edits.",
   "author": {
     "name": "Adal Bhuiyan",
