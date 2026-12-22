@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,6 +44,7 @@ Also
   oops recover                     rebuild oops's storage from the vault
   oops demo                        watch a disaster and a rescue, safely
   oops guide | setup | mcp         for AI agents
+  oops completion bash|zsh|fish    print tab-completion script for your shell
 
 Options
   --id ID              undo/diff/redo: use this snapshot
@@ -92,7 +94,7 @@ var allowed = map[string]string{
 	"diff": "id limit", "undo": "id limit dry-run keep-new agent session max-size max-files",
 	"redo": "id limit dry-run max-size max-files", "list": "limit", "clean": "keep yes",
 	"find": "limit", "protect": "remove max-size max-files", "recover": "", "setup": "dry-run remove",
-	"ui": "no-open port", "demo": "fast",
+	"ui": "no-open port", "demo": "fast", "completion": "",
 }
 
 func usage(msg string) error { return fail("usage", msg, "run `oops help`") }
@@ -209,6 +211,8 @@ func cli(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	name := argv[0]
 	switch name {
+	case "completion":
+		return completionCmd(argv[1:], text, stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, help)
 		return 0
@@ -281,6 +285,117 @@ func cli(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	v, err := dispatch(name, a)
 	return report(v, err, text, stdout, stderr)
+}
+
+func completionCmd(args []string, text bool, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		return report(nil, usage("usage: oops completion bash|zsh|fish"), text, stdout, stderr)
+	}
+	var script string
+	switch args[0] {
+	case "bash":
+		script = bashCompletion()
+	case "zsh":
+		script = zshCompletion()
+	case "fish":
+		script = fishCompletion()
+	default:
+		return report(nil, usage("unknown shell "+args[0]+" (supported: bash, zsh, fish)"), text, stdout, stderr)
+	}
+	fmt.Fprint(stdout, script)
+	return 0
+}
+
+func completionCommands() []string {
+	seen := map[string]bool{}
+	var names []string
+	for name := range allowed {
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	for _, name := range []string{"help", "version", "guide", "vault", "mcp"} {
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func completionFlags(name string) []string {
+	seen := map[string]bool{}
+	var flags []string
+	for _, f := range strings.Fields(allowed[name]) {
+		if !seen[f] {
+			seen[f] = true
+			if len(f) == 1 {
+				flags = append(flags, "-"+f, "--"+f)
+			} else {
+				flags = append(flags, "--"+f)
+			}
+		}
+	}
+	for _, f := range []string{"json", "text"} {
+		if !seen[f] {
+			seen[f] = true
+			flags = append(flags, "--"+f)
+		}
+	}
+	sort.Strings(flags)
+	return flags
+}
+
+func bashCompletion() string {
+	var b strings.Builder
+	b.WriteString("_oops_completion() {\n  local cur cmd\n  COMPREPLY=()\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n")
+	b.WriteString("  if (( COMP_CWORD == 1 )); then\n    COMPREPLY=( $(compgen -W \"")
+	b.WriteString(strings.Join(completionCommands(), " "))
+	b.WriteString("\" -- \"$cur\") )\n    return\n  fi\n  cmd=\"${COMP_WORDS[1]}\"\n  case \"$cmd\" in\n")
+	for _, name := range completionCommands() {
+		flags := completionFlags(name)
+		if len(flags) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "    %s) COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") ) ;;\n", name, strings.Join(flags, " "))
+	}
+	b.WriteString("  esac\n}\ncomplete -F _oops_completion oops\n")
+	return b.String()
+}
+
+func zshCompletion() string {
+	var b strings.Builder
+	b.WriteString("#compdef oops\n_oops() {\n  local -a commands\n  if (( CURRENT == 2 )); then\n    commands=(")
+	b.WriteString(strings.Join(completionCommands(), " "))
+	b.WriteString(")\n    compadd -- $commands\n    return\n  fi\n  case $words[2] in\n")
+	for _, name := range completionCommands() {
+		flags := completionFlags(name)
+		if len(flags) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "    %s) compadd -- %s ;;\n", name, strings.Join(flags, " "))
+	}
+	b.WriteString("  esac\n}\ncompdef _oops oops\n")
+	return b.String()
+}
+
+func fishCompletion() string {
+	var b strings.Builder
+	b.WriteString("complete -c oops -f -n '__fish_use_subcommand' -a '")
+	b.WriteString(strings.Join(completionCommands(), " "))
+	b.WriteString("'\n")
+	for _, name := range completionCommands() {
+		for _, flag := range completionFlags(name) {
+			if strings.HasPrefix(flag, "--") {
+				fmt.Fprintf(&b, "complete -c oops -f -n '__fish_seen_subcommand_from %s' -l %s\n", name, strings.TrimPrefix(flag, "--"))
+			} else {
+				fmt.Fprintf(&b, "complete -c oops -f -n '__fish_seen_subcommand_from %s' -s %s\n", name, strings.TrimPrefix(flag, "-"))
+			}
+		}
+	}
+	return b.String()
 }
 
 func dispatch(name string, a *args) (any, error) {
