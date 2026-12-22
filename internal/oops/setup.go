@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -37,13 +38,29 @@ Any agent that can run commands: give it the output of
 `, q)
 }
 
-func claudeSettings() string {
-	d := os.Getenv("CLAUDE_CONFIG_DIR")
-	if d == "" {
-		h, _ := os.UserHomeDir()
-		d = filepath.Join(h, ".claude")
+func claudeDir() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return d
 	}
-	return realPath(filepath.Join(d, "settings.json"))
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".claude")
+}
+
+func claudeSettings() string { return realPath(filepath.Join(claudeDir(), "settings.json")) }
+
+// nextSteps suggests folders to protect. Skills sit outside the project, so a
+// script that changes them would go unnoticed. The rest of Claude's folder is
+// not suggested: it holds transcripts, which are written to all the time.
+func nextSteps() string {
+	msg := "Worth doing next:\n  oops protect ~/Documents\n"
+	skills := filepath.Join(claudeDir(), "skills")
+	if fi, err := os.Stat(skills); err != nil || !fi.IsDir() {
+		return msg
+	}
+	if abs, err := absPath(skills); err == nil && slices.Contains(protectedList(), abs) {
+		return msg
+	}
+	return msg + "And your skills:\n  oops protect \"" + skills + "\"\n"
 }
 
 func isOurs(group any) bool {
@@ -165,7 +182,7 @@ func setupClaude(dry, remove bool) (string, error) {
 		fmt.Fprintf(&msg, "MCP tools %s\n", map[bool]string{false: "added", true: "removed"}[remove])
 	}
 	if !remove {
-		msg.WriteString("New Claude Code sessions are covered. Worth doing next: oops protect ~/Documents\n")
+		msg.WriteString("New Claude Code sessions are covered. " + nextSteps())
 	}
 	return msg.String(), nil
 }
