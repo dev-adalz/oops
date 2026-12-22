@@ -20,7 +20,7 @@ import (
 
 // Store layout:
 //
-//	objects/ab/cdef...   file contents, named by SHA-256
+//	objects/ab/cdef...   file contents, named by SHA-256 (big files: see parts.go)
 //	snaps/<root>/<id>    one manifest per snapshot
 type Store struct {
 	dir  string
@@ -103,8 +103,7 @@ func randHex(n int) string {
 }
 
 func (s *Store) has(h [32]byte, size int64) bool {
-	fi, err := os.Lstat(s.objPath(h))
-	return err == nil && fi.Size() == size
+	return sizeIs(s.objPath(h), size) || s.hasParts(h, size)
 }
 
 // put copies f into the store. Small files are hashed in memory first, so
@@ -115,6 +114,11 @@ func (s *Store) put(f *os.File, h hash.Hash, buf []byte, out *[32]byte) (n, stor
 		return 0, 0, readErr, nil
 	}
 	whole := readErr != nil
+	if !whole {
+		if fi, err := f.Stat(); err == nil && fi.Size() >= bigFile && vaultTakesParts() {
+			return s.putParts(f, fi.Size(), buf[:k], h, out)
+		}
+	}
 	h.Write(buf[:k])
 	n = int64(k)
 	if whole {
@@ -156,8 +160,12 @@ func (s *Store) put(f *os.File, h hash.Hash, buf []byte, out *[32]byte) (n, stor
 	if err = t.Close(); err != nil {
 		return 0, 0, nil, err
 	}
-	dst := s.objPath(*out)
-	if err = os.Rename(tmp, dst); os.IsNotExist(err) {
+	return n, n, nil, moveIn(tmp, s.objPath(*out), n)
+}
+
+func moveIn(tmp, dst string, size int64) error {
+	err := os.Rename(tmp, dst)
+	if os.IsNotExist(err) {
 		if err = os.MkdirAll(filepath.Dir(dst), 0700); err == nil {
 			err = os.Rename(tmp, dst)
 		}
@@ -165,13 +173,13 @@ func (s *Store) put(f *os.File, h hash.Hash, buf []byte, out *[32]byte) (n, stor
 	// Someone else may be storing or reading the same content right now, and
 	// Windows refuses to replace a file in use. Theirs is as good as ours.
 	for i := 0; err != nil && i < 20; i++ {
-		if s.has(*out, n) {
-			return n, 0, nil, nil
+		if sizeIs(dst, size) {
+			return nil
 		}
 		time.Sleep(5 * time.Millisecond)
 		err = os.Rename(tmp, dst)
 	}
-	return n, n, nil, err
+	return err
 }
 
 const magic = "OOPS1\n"

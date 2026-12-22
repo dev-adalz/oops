@@ -765,7 +765,7 @@ func (s *Store) apply(root, scope string, target []Entry, ch []change, sparse bo
 // restore writes next to the destination and renames, so a crash can never
 // leave a half-written file, and checks the content on the way through.
 func (s *Store) restore(e *Entry, dst string, buf []byte) error {
-	in, err := os.Open(s.objPath(e.Hash))
+	in, err := s.open(e.Hash)
 	if err != nil {
 		return err
 	}
