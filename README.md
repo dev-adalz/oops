@@ -44,6 +44,10 @@ Prefer a Claude Code plugin? Install `oops` as above, then use this instead of
 /plugin install oops-undo --marketplace dev-adalz/oops
 ```
 
+To update, run the install command again. If you use [the vault](#the-vault-linux-with-systemd),
+also run `sudo oops vault install` again. Versions before 0.4 cannot restore big
+files saved by 0.4 or later, so avoid going back.
+
 ## Isn't that what git is for?
 
 Git brings back what you committed. `oops` is for the rest:
@@ -93,6 +97,20 @@ instructions for any agent that can run commands.
 A snapshot is also taken after each step. Run `./bench.sh` for your own numbers.
 Windows is much slower with many small files: expect seconds, not milliseconds.
 
+## Easy on your disk
+
+- **Files that don't change take no extra space**, however many snapshots there are.
+- **Big files store only what changed.** Eleven versions of a 113 MB database, with
+  small edits in between, take about 160 MB instead of 1.2 GB.
+- **It leaves you room.** Automatic snapshots stop, with a warning,
+  rather than leave less than 5 GB free (`OOPS_MIN_FREE`).
+- **It cleans up after itself.** Everything is kept for a day, then one snapshot a
+  day for a month, then one a week for a year.
+
+Cleanup runs about once a day and aims for 50 GB in total (`OOPS_MAX_STORE`). It
+never removes anything from the last 24 hours, so a heavy day can go over that.
+Set `OOPS_HOME` to keep snapshots on another disk; the vault does not cover those.
+
 ## How it works
 
 Saved files are stored once, named by their SHA-256. Files whose size, dates and
@@ -100,17 +118,9 @@ inode have not changed are not read again. Around each agent step, oops saves th
 working folder, your protected folders and any path the command names. Comparing
 the snapshots before and after shows which changes were the agent's.
 
-Unchanged files take no extra space, however many snapshots there are. Files over
-8 MB are stored in parts, and only the parts that changed are stored again: 11
-versions of a 113 MB database, with small edits in between, take about 160 MB.
-Smaller files, and files that are rewritten completely, such as zips and
-re-encoded videos, are stored again in full.
-
-Old snapshots thin out by themselves: everything for a day, then daily for a
-month, then weekly for a year. This runs about once a day and aims for 50 GB
-(`OOPS_MAX_STORE`). Snapshots from the last 24 hours are never removed, so a heavy
-day can go over that. Automatic snapshots stop, with a warning, rather than leave
-less than 5 GB of disk free (`OOPS_MIN_FREE`).
+Files over 8 MB are split into parts where their content says to, and each part is
+stored once. Smaller files, and files that are rewritten completely, such as zips
+and re-encoded videos, are stored again in full when they change.
 
 ### The vault (Linux with systemd)
 
@@ -118,8 +128,8 @@ An agent that runs `rm -rf ~` takes oops's storage with it. `sudo oops vault
 install` adds a small root service that keeps every copy where your own programs
 cannot delete it, using no extra disk space if `/var/lib` and your home folder
 are on the same disk. After a wipe, `oops recover` brings everything back.
-After updating oops, run `sudo oops vault install` again to update the service. A
-service from before 0.4 still works, but big files are then stored in full.
+A service from before 0.4 still works, but big files are stored in full until you
+update it.
 
 ## Know the limits
 
@@ -128,7 +138,10 @@ service from before 0.4 still works, but big files are then stored in full.
   the working folder and protected folders are covered then.
 - If Claude Code runs in your home folder itself, that folder is too big to
   snapshot. Use `oops protect` for what matters.
-- Automatic snapshots cover up to 200,000 items and 2 GB of new data per place.
+- Automatic snapshots cover up to 200,000 items per place and copy up to 2 GB at a
+  time. If a folder holds more, run `oops save` on it once. After that only the
+  changed parts of big files count, as long as no more than 10 GB of files changed
+  since the last snapshot. Protected folders can hold more.
 - Edits you make while an agent's command is still running count as the agent's.
 - The vault guards against accidents, not against malware running as you.
 - Snapshots are unencrypted copies in `~/.local/share/oops`, readable by your

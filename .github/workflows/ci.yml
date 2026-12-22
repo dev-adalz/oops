@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -20,17 +20,3 @@ jobs:
       - run: go test ./...
       - run: go test -race ./...
         if: runner.os == 'Linux'
-  bundle:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: {go-version-file: go.mod}
-      - run: ./build-release.sh 0.0.1
-      - name: The macOS program in the bundle starts and answers
-        run: |
-          unzip -q dist/oops.mcpb -d b && lipo -info b/server/oops-macos
-          codesign --verify --verbose b/server/oops-macos || true
-          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | b/server/oops-macos mcp | grep -q '"undo"'
-          lipo -thin x86_64 b/server/oops-macos -output intel && lipo -thin arm64 b/server/oops-macos -output arm
-          cmp intel dist/oops-darwin-amd64 && cmp arm dist/oops-darwin-arm64

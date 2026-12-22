@@ -22,7 +22,8 @@ type hookIn struct {
 	Input   json.RawMessage `json:"tool_input"`
 }
 
-var hookLimits = Limits{Bytes: 2e9, Files: 200_000}
+// Reading is limited too because Claude Code gives up on a hook after two minutes.
+var hookLimits = Limits{Bytes: 2e9, Files: 200_000, Read: 10e9}
 
 // minFree is what automatic snapshots leave on the disk. They run unattended, so
 // without it a long session on big, changing files could fill the disk.
@@ -256,7 +257,7 @@ func saveSame(t Target, lim Limits) (*SaveResult, error) {
 	prev, pm := s.latestSave(t.Root, t.Scope)
 	r := &scanResult{}
 	if _, err := os.Lstat(t.Root); err == nil {
-		if r, err = scan(t.Root, scanOpts{store: s, scope: t.Scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files, keepFree: lim.KeepFree}); err != nil {
+		if r, err = scan(t.Root, scanOpts{store: s, scope: t.Scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files, keepFree: lim.KeepFree, maxRead: lim.Read}); err != nil {
 			return nil, err
 		}
 	}

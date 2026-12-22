@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -192,4 +193,65 @@ func TestCleanKeepsSharedParts(t *testing.T) {
 	os.Remove(d + "/f")
 	undo(t, undoOpts{path: d})
 	same2(t, d+"/f", b)
+}
+
+// A big file over the automatic limit is covered once it has been saved, but
+// rewriting all of it still counts in full.
+func TestLimitCountsOnlyChangedParts(t *testing.T) {
+	st := ownStore(t)
+	old := hookLimits
+	defer func() { hookLimits = old }()
+	hookLimits.Bytes = 2 << 20
+	home := realPath(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	work := home + "/work"
+	must(t, os.MkdirAll(work, 0755))
+	p := work + "/db"
+	b := noise(8, 6<<20)
+	put(t, p, b)
+	a := &agent{t: t, session: "limit", cwd: work}
+	pre := func(id string) string {
+		return a.hook("PreToolUse", "Bash", id, map[string]any{"command": "./build.sh"})
+	}
+	if out := pre("1"); !strings.Contains(out, "oops save") {
+		t.Fatal("should say how to get it covered: " + out)
+	}
+	save(t, work)
+	edited := bytes.Clone(b)
+	copy(edited[1<<20:], "edit one")
+	copy(edited[4<<20:], "edit two")
+	put(t, p, edited)
+	if out := a.step("./migrate.sh", func() { put(t, p, []byte("ruined")) }); out != "" {
+		t.Fatal("a small edit should be covered: " + out)
+	}
+	if n := diskUse(t, st+"/parts"); n > 9<<20 {
+		t.Fatal("stored too much: ", n)
+	}
+	_, err := undoSession("limit", true, undoOpts{lim: big})
+	must(t, err)
+	same2(t, p, edited)
+
+	save(t, work)
+	before := diskUse(t, st+"/parts")
+	put(t, p, noise(9, 6<<20))
+	a.session = "limit2"
+	if out := pre("2"); !strings.Contains(out, "over 2.1 MB to copy") {
+		t.Fatal("rewriting everything should be over the limit: " + out)
+	}
+	if n := diskUse(t, st+"/parts") - before; n > 2<<20 {
+		t.Fatal("went over the limit before stopping: ", n)
+	}
+	// The same small edit, with a manual limit.
+	copy(edited[2<<20:], "edit three")
+	put(t, p, edited)
+	if r, err := doSave(work, "", nil, Limits{Bytes: 2 << 20}); err != nil || r.Copied > 2<<20 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	hookLimits.Read = 5 << 20
+	copy(edited[3<<20:], "edit four")
+	put(t, p, edited)
+	if out := pre("3"); !strings.Contains(out, "too much to read") {
+		t.Fatal(out)
+	}
 }
