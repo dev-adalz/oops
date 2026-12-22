@@ -45,7 +45,7 @@ Prefer a Claude Code plugin? Install `oops` as above, then use this instead of
 ```
 
 To update, run the install command again. If you use [the vault](#the-vault-linux-with-systemd),
-also run `sudo oops vault install` again. Versions before 0.4 cannot restore big
+also run its install command again. Versions before 0.4 cannot restore big
 files saved by 0.4 or later, so avoid going back.
 
 ## Isn't that what git is for?
@@ -124,10 +124,16 @@ and re-encoded videos, are stored again in full when they change.
 
 ### The vault (Linux with systemd)
 
-An agent that runs `rm -rf ~` takes oops's storage with it. `sudo oops vault
-install` adds a small root service that keeps every copy where your own programs
-cannot delete it, using no extra disk space if `/var/lib` and your home folder
-are on the same disk. After a wipe, `oops recover` brings everything back.
+An agent that runs `rm -rf ~` takes oops's storage with it. The vault is a small
+root service that keeps every copy where your own programs cannot delete it, using
+no extra disk space if `/var/lib` and your home folder are on the same disk:
+
+```sh
+sudo "$(command -v oops)" vault install
+oops vault sync            # add the snapshots you already have
+```
+
+After a wipe, `oops recover` brings everything back.
 A service from before 0.4 still works, but big files are stored in full until you
 update it.
 
