@@ -49,7 +49,11 @@ func (s *Store) addStep(st Step) error {
 		return err
 	}
 	name := journalName(st.Session)
-	f, err := os.OpenFile(filepath.Join(s.dir, "steps", name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	var f *os.File
+	err = patiently(func() (err error) {
+		f, err = os.OpenFile(filepath.Join(s.dir, "steps", name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		return
+	})
 	if err != nil {
 		return err
 	}
@@ -62,7 +66,7 @@ func (s *Store) addStep(st Step) error {
 }
 
 func readJournal(p string) (out []Step) {
-	b, _ := os.ReadFile(p)
+	b, _ := readOwn(p)
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(nil, 1<<26)
 	for sc.Scan() {
@@ -679,7 +683,7 @@ func doFind(q string, limit int) (*FindResult, error) {
 func protectedFile() string { return filepath.Join(storePath(), "protected.json") }
 
 func protectedList() (out []string) {
-	b, _ := os.ReadFile(protectedFile())
+	b, _ := readOwn(protectedFile())
 	json.Unmarshal(b, &out)
 	return
 }
@@ -724,7 +728,7 @@ func doProtect(p string, remove bool, lim Limits) (*ProtectResult, error) {
 		if err := os.WriteFile(tmp, js, 0600); err != nil {
 			return nil, err
 		}
-		if err := os.Rename(tmp, protectedFile()); err != nil {
+		if err := patiently(func() error { return os.Rename(tmp, protectedFile()) }); err != nil {
 			return nil, err
 		}
 	}

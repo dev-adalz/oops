@@ -251,14 +251,36 @@ func (s *Store) writeSnap(m *Meta, es []Entry) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(tmp, m.path); err == nil {
+	if err = patiently(func() error { return os.Rename(tmp, m.path) }); err == nil {
 		vaultSeal(m)
 	}
 	return err
 }
 
+// patiently runs f again for up to two seconds while it fails because another
+// program is using the file. On Windows, virus scanners and search indexing do
+// that to new files for a moment.
+func patiently(f func() error) error {
+	err := f()
+	for end := time.Now().Add(2 * time.Second); inUse(err) && time.Now().Before(end); err = f() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
+}
+
+// openOwn and readOwn are for oops's own files.
+func openOwn(p string) (f *os.File, err error) {
+	err = patiently(func() error { f, err = os.Open(p); return err })
+	return
+}
+
+func readOwn(p string) (b []byte, err error) {
+	err = patiently(func() error { b, err = os.ReadFile(p); return err })
+	return
+}
+
 func (s *Store) readMeta(p string) (*Meta, error) {
-	f, err := os.Open(p)
+	f, err := openOwn(p)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +304,7 @@ func (s *Store) readMeta(p string) (*Meta, error) {
 
 func (s *Store) readEntries(m *Meta) (es []Entry, err error) {
 	bad := errors.New("snapshot " + m.ID + " is damaged")
-	b, err := os.ReadFile(m.path)
+	b, err := readOwn(m.path)
 	if err != nil {
 		return nil, err
 	}

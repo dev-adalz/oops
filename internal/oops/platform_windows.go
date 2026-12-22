@@ -1,6 +1,7 @@
 package oops
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -78,6 +79,12 @@ func replaceFile(tmp, dst string) error {
 }
 
 func writable(p string) bool { return true }
+
+// inUse reports whether another program had the file open or locked.
+func inUse(err error) bool {
+	var e syscall.Errno
+	return errors.As(err, &e) && (e == 32 || e == 33) // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+}
 
 func signalExit(e *exec.ExitError) int { return 1 }
 

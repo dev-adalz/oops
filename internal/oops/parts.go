@@ -96,7 +96,7 @@ func decodeParts(b []byte) ([]part, int64, error) {
 }
 
 func (s *Store) readParts(h [32]byte) ([]part, int64, error) {
-	b, err := os.ReadFile(s.bigPath(h))
+	b, err := readOwn(s.bigPath(h))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -123,7 +123,7 @@ func (s *Store) hasParts(h [32]byte, size int64) bool {
 
 // open reads a stored file, whole or in parts. Callers check the hash.
 func (s *Store) open(h [32]byte) (io.ReadCloser, error) {
-	f, err := os.Open(s.objPath(h))
+	f, err := openOwn(s.objPath(h))
 	if !os.IsNotExist(err) {
 		return f, err
 	}
@@ -149,7 +149,7 @@ func (r *partReader) Read(b []byte) (int, error) {
 			if len(r.ps) == 0 {
 				return 0, io.EOF
 			}
-			f, err := os.Open(r.s.partPath(r.ps[0].hash))
+			f, err := openOwn(r.s.partPath(r.ps[0].hash))
 			if err != nil {
 				return 0, err
 			}
