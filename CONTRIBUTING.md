@@ -34,9 +34,12 @@ OOPS_HOME=$(mktemp -d) ./oops demo
 
 ## Where things are
 
+The code is in `internal/oops`. The `main.go` at the top only starts it, and
+`scripts` has the benchmark and the release build.
+
 | File | What it does |
 | --- | --- |
-| `main.go` | commands and output |
+| `cli.go` | commands and output |
 | `scan.go` | reads a folder and finds what changed |
 | `store.go`, `parts.go` | saves snapshots and the parts of big files |
 | `core.go` | save, diff, undo and restoring files |

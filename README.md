@@ -94,7 +94,7 @@ instructions for any agent that can run commands.
 | First save | 0.7 s |
 | Restore the whole deleted folder | 0.9 s |
 
-A snapshot is also taken after each step. Run `./bench.sh` for your own numbers.
+A snapshot is also taken after each step. Run `scripts/bench.sh` for your own numbers.
 Windows is much slower with many small files: expect seconds, not milliseconds.
 
 ## Easy on your disk

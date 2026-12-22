@@ -1,6 +1,6 @@
 //go:build !linux
 
-package main
+package oops
 
 func vaultPresent() bool    { return false }
 func vaultTakesParts() bool { return true }

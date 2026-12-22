@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: {go-version-file: go.mod}
-      - run: ./build-release.sh 0.0.1
+      - run: scripts/build-release.sh 0.0.1
       - name: The macOS program in the bundle starts and answers
         run: |
           unzip -q dist/oops.mcpb -d b && lipo -info b/server/oops-macos

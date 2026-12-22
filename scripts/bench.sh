@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Times oops on a throwaway tree. Usage: ./bench.sh [files] (default 50000)
+# Times oops on a throwaway tree. Usage: scripts/bench.sh [files] (default 50000)
 set -euo pipefail
 N=${1:-50000}
-BIN=$(cd "$(dirname "$0")" && pwd)/oops
+BIN=$(cd "$(dirname "$0")/.." && pwd)/oops
 T=$(mktemp -d "${TMPDIR:-/tmp}/oops-bench.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export OOPS_HOME=$T/store OOPS_NO_TIDY=1 OOPS_VAULT_SOCK=$T/none
