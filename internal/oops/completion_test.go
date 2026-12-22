@@ -31,7 +31,6 @@ func TestCompletionFallsBackToFilesForNonOptionWords(t *testing.T) {
 	cases := map[string][]string{
 		"bash": {
 			"if [[ \"$cur\" != -* ]]; then",
-			"COMPREPLY=( $(compgen -f -- \"$cur\") )",
 			"complete -o default -F _oops_completion oops",
 		},
 		"zsh": {
@@ -72,5 +71,13 @@ func TestHelpMentionsCompletion(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "oops completion bash|zsh|fish") {
 		t.Fatalf("help does not mention completion")
+	}
+}
+
+// Bash completes file names itself. Listing them in the script would split
+// names at spaces.
+func TestBashCompletionLeavesFileNamesToBash(t *testing.T) {
+	if s := bashCompletion(); strings.Contains(s, "compgen -f") {
+		t.Fatalf("the script lists files itself:\n%s", s)
 	}
 }
