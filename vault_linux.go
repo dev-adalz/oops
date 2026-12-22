@@ -131,7 +131,7 @@ type RecoverResult struct {
 func doRecover() (any, error) {
 	v, err := dialVault()
 	if err != nil {
-		return nil, fail("not_found", "no vault is running", "it has to be installed beforehand: sudo oops vault install")
+		return nil, fail("not_found", "no vault is running", "it has to be installed beforehand: "+vaultInstall())
 	}
 	defer v.c.Close()
 	s, err := openStore(false)
@@ -259,7 +259,7 @@ func (v *vault) open(rel string) (*os.File, *syscall.Stat_t, error) {
 		return nil, nil, err
 	}
 	var st syscall.Stat_t
-	if err = syscall.Fstat(int(f.Fd()), &st); err == nil && (st.Mode&syscall.S_IFMT != syscall.S_IFREG || int(st.Uid) != v.uid) {
+	if err = syscall.Fstat(int(f.Fd()), &st); err == nil && !v.accepts(&st) {
 		err = errors.New("not a file owned by the user")
 	}
 	if err != nil {
@@ -267,6 +267,18 @@ func (v *vault) open(rel string) (*os.File, *syscall.Stat_t, error) {
 		return nil, nil, err
 	}
 	return f, &st, nil
+}
+
+// accepts also takes files exactly as sealFile leaves them. The vault can lose
+// its own name for such a file, when it is stopped halfway through a snapshot
+// and tidies up at the next start, and must then be able to take it again. The
+// user can read a file like that anyway, so there is nothing to gain by
+// planting one.
+func (v *vault) accepts(st *syscall.Stat_t) bool {
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return false
+	}
+	return int(st.Uid) == v.uid || st.Uid == 0 && int(st.Gid) == v.gid && st.Mode&07777 == 0440
 }
 
 func (v *vault) sealObject(e *Entry) error {
@@ -671,13 +683,35 @@ func vaultServe(uid int, src, dst, sock string) error {
 	}
 }
 
+// sudoVault spells out where oops is: sudo does not look in ~/.local/bin.
+func sudoVault(what string) string { return `sudo "` + exePath() + `" vault ` + what }
+func vaultInstall() string         { return sudoVault("install") }
+
+// waitForVault returns once the service answers. It tidies up before it starts
+// listening, which takes a moment.
+func waitForVault(sock string, limit time.Duration) error {
+	for end := time.Now().Add(limit); ; time.Sleep(50 * time.Millisecond) {
+		c, err := net.Dial("unix", sock)
+		if err == nil {
+			return c.Close()
+		}
+		if time.Now().After(end) {
+			return err
+		}
+	}
+}
+
 const vaultHelp = `The vault keeps saved copies where your own programs, AI agents included,
 cannot delete them. It is a small root service and needs installing once:
 
-  sudo oops vault install        start it now and at every boot
-  sudo oops vault uninstall      stop it (the copies stay in /var/lib/oops)
-  oops vault sync                add snapshots made before it was installed
-  oops recover                   rebuild oops's storage after it was wiped
+  %s
+      start it now and at every boot; run it again after updating oops
+  %s
+      stop it (the copies stay in /var/lib/oops)
+  oops vault sync
+      add snapshots made before it was installed
+  oops recover
+      rebuild oops's storage after it was wiped
 
 It keeps copies for 30 days and uses no extra space if /var/lib is on the same
 disk as your home folder.
@@ -692,32 +726,39 @@ func vaultSync() (int, error) {
 	defer s.close()
 	v, err := dialVault()
 	if err != nil {
-		return 0, fail("not_found", "no vault is running", "install it first: sudo oops vault install")
+		return 0, fail("not_found", "no vault is running", "install it first: "+vaultInstall())
 	}
 	defer v.c.Close()
 	ms, err := s.snaps()
 	if err != nil {
 		return 0, err
 	}
-	for i, m := range ms {
-		if err := v.ask("seal "+rootKey(m.Root)+"/"+m.ID, io.Discard); err != nil {
-			return i, err
+	n := 0
+	var first error
+	for _, m := range ms {
+		if err := v.ask("seal "+rootKey(m.Root)+"/"+m.ID, io.Discard); err == nil {
+			n++
+		} else if first == nil {
+			first = err
 		}
 	}
 	js, _ := filepath.Glob(filepath.Join(s.dir, "steps", "*.jsonl"))
 	for _, p := range js {
 		if err := v.ask("journal "+filepath.Base(p), io.Discard); err != nil {
-			return len(ms), err
+			return n, err
 		}
 	}
-	return len(ms), nil
+	if first != nil {
+		return n, fail("error", fmt.Sprintf("%d of %d snapshots could not be added: %v", len(ms)-n, len(ms), first), "the others are in the vault")
+	}
+	return n, nil
 }
 
 const vaultBin = "/usr/local/lib/oops/oops"
 
 func vaultCmd(a []string) error {
 	if len(a) == 0 {
-		fmt.Print(vaultHelp)
+		fmt.Printf(vaultHelp, vaultInstall(), sudoVault("uninstall"))
 		if vaultPresent() {
 			fmt.Println("\nStatus: running")
 		} else {
@@ -744,7 +785,7 @@ func vaultCmd(a []string) error {
 	}
 	uid := os.Getenv("SUDO_UID")
 	if os.Getuid() != 0 || uid == "" || uid == "0" {
-		return fail("needs_root", "this needs administrator rights", "run it from your own account as: sudo "+exePath()+" vault "+a[0])
+		return fail("needs_root", "this needs administrator rights", "run it from your own account as: "+sudoVault(a[0]))
 	}
 	u, err := user.LookupId(uid)
 	if err != nil {
@@ -819,6 +860,9 @@ WantedBy=multi-user.target
 	}
 	if err := run("systemctl", "restart", name); err != nil {
 		return err
+	}
+	if err := waitForVault("/run/oops-vault-"+uid+".sock", time.Minute); err != nil {
+		return fail("error", "the vault was installed but is not answering: "+err.Error(), "see what it says with: journalctl -u "+name)
 	}
 	fmt.Println("Vault running. Everything saved from now on is also kept in " + dst + "\nTo add what you saved earlier, run (without sudo): oops vault sync")
 	return nil
