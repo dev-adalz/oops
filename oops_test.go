@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -17,6 +18,8 @@ import (
 func TestMain(m *testing.M) {
 	d, _ := os.MkdirTemp("", "oops-test")
 	os.Setenv("OOPS_HOME", filepath.Join(d, "store"))
+	os.Setenv("OOPS_NO_TIDY", "1")
+	os.Setenv("OOPS_VAULT_SOCK", filepath.Join(d, "no-vault"))
 	c := m.Run()
 	os.RemoveAll(d)
 	os.Exit(c)
@@ -148,6 +151,9 @@ func TestScopeOnlyTouchesThatPath(t *testing.T) {
 }
 
 func TestFakedTimestampIsNoticed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a documented limit on Windows")
+	}
 	t.Parallel()
 	d := t.TempDir()
 	write(t, d+"/x", "aaaa")
@@ -177,6 +183,9 @@ func TestImmediateRewriteIsNoticed(t *testing.T) {
 }
 
 func TestSymlinkCannotRedirectRestore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs special rights on Windows")
+	}
 	t.Parallel()
 	d, outside := t.TempDir(), t.TempDir()
 	write(t, d+"/sub/f", "good")
@@ -198,7 +207,7 @@ func TestDamagedStoreChangesNothing(t *testing.T) {
 	save(t, d)
 	s, err := openStore(false)
 	must(t, err)
-	es, _ := s.latestSave(realPath(d))
+	es, _ := s.latestSave(realPath(d), "")
 	s.close()
 	must(t, os.Truncate(s.objPath(es[0].Hash), 3))
 	write(t, d+"/x", "later")
@@ -211,6 +220,9 @@ func TestDamagedStoreChangesNothing(t *testing.T) {
 }
 
 func TestUnreadableIsReportedAndLeftAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no chmod 0")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("root reads everything")
 	}
@@ -358,13 +370,13 @@ func TestCleanKeepsWhatIsNeeded(t *testing.T) {
 	save(t, d)
 	write(t, d+"/x", "new")
 	save(t, d)
-	if r, err := doClean(1, false); err != nil || r.Dropped != 1 || r.Freed != 11 {
+	if r, err := doClean(1, false, true); err != nil || r.Dropped != 1 || r.Freed != 11 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if l, _ := doList("", 0); l.Total != 2 {
 		t.Fatal("dry run deleted something")
 	}
-	_, err := doClean(1, true)
+	_, err := doClean(1, true, true)
 	must(t, err)
 	want := picture(t, d)
 	os.Remove(d + "/x")
@@ -374,6 +386,9 @@ func TestCleanKeepsWhatIsNeeded(t *testing.T) {
 }
 
 func TestMCPAndCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
 	t.Parallel()
 	d := t.TempDir()
 	write(t, d+"/x", "1")
@@ -410,10 +425,5 @@ func TestMCPAndCLI(t *testing.T) {
 		if c := cli(bad, nil, &so, &se); c != 2 {
 			t.Fatal(bad, c)
 		}
-	}
-	so.Reset()
-	js, _ := json.Marshal(map[string]string{"cwd": d, "tool_name": "Bash"})
-	if runHook(bytes.NewReader(js), &so); so.Len() != 0 {
-		t.Fatal("hook should be silent: " + so.String())
 	}
 }

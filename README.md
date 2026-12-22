@@ -2,69 +2,109 @@
 
 **Instant undo for anything an AI agent does to your files.**
 
-AI agents now tidy desktops, rename photos and edit documents. Sometimes they
-delete the wrong thing, and `rm` has no recycle bin. `oops` remembers how a
-folder looked and puts it back, whichever agent or command made the mess.
+![An agent deletes 15,000 photos. oops brings them back in under a second.](docs/demo.svg)
 
+An agent told to tidy a desktop
+[deleted about 15 years of family photos](https://ucstrategies.com/news/i-nearly-had-a-heart-attack-claude-ai-wipes-15000-family-photos-in-minutes/).
+Another [wiped a professor's syllabus and a year of lecture notes](https://www.tomshardware.com/tech-industry/artificial-intelligence/rogue-claude-ai-tasked-with-renumbering-pages-accidentally-deletes-law-professors-entire-syllabus-one-year-of-lecture-notes-youre-right-to-be-angry-i-deleted-your-files-through-my-own-carelessness-humbled-agent-admits).
+`rm` has no recycle bin. `oops` gives you one that works for every file, folder
+and command.
+
+## Install
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/dev-adalz/oops/main/install.sh | sh
 ```
-$ oops save ~/Documents
-$ # ...the agent does something terrible...
-$ oops diff ~/Documents
-3 changes since 244da753 (- deleted, ~ modified, + added, > moved):
-  - "Family Photos/2011/beach.jpg"
-  - "Family Photos/2011/cake.jpg"
-  ~ "Taxes/return.txt"
-$ oops undo ~/Documents/"Family Photos"
-Reverted 2 changes, back to 244da753. `oops redo` reverses this.
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/dev-adalz/oops/main/install.ps1 | iex
 ```
 
-## Made for agents
+Then:
 
-- **Built-in MCP server** (`oops mcp`) with save, diff, undo, redo and list.
-- **Short JSON output** whenever it is not talking to a terminal. Thousands of
-  changes become counts, folders and a few examples, so they don't flood the context.
-- **Errors say what to do next**, with stable codes and exit statuses.
-- **Safe to repeat.** Saving an unchanged folder returns the existing snapshot.
-- **Undo is undoable.** The current state is saved before anything is reverted.
-- **Automatic mode.** A Claude Code hook can save before every risky step.
+```sh
+oops demo                  # watch a disaster and a rescue in a throwaway folder
+oops setup claude          # snapshot around every Claude Code step
+oops protect ~/Documents   # always watch the folders you care about
+```
 
-`oops setup` prints how to connect it. `oops guide` prints instructions for any
-other agent. Neither changes anything.
-
-## Speed
-
-50,000 files (487 MB), 24-core machine, WSL2, files already in memory cache:
+## When something goes wrong
 
 | | |
 |---|---|
-| First save | 659 ms |
-| Save again, nothing changed | 49 ms |
-| See what changed | 47 ms |
-| Restore the whole deleted folder | 767 ms |
+| `oops undo` | Go back to the last save, or to before the agent started |
+| `oops undo --agent` | Undo only what the agent did and **keep your own edits** |
+| `oops find beach.jpg` | Find a lost file in any snapshot |
+| `oops ui` | See what each step did and click to go back |
+| `oops redo` | Changed your mind? Undo the undo |
 
-Run `./bench.sh` for your own numbers.
+![The timeline: each agent step, the photos it deleted, and buttons to go back](docs/timeline.png)
 
-## Build
+## Why agents like it
 
-Linux, Go 1.27 or newer, no other dependencies:
+- **MCP server built in**: save, diff, undo, redo, find and list.
+- **Short answers.** 15,000 deleted files become a count, the folders and a few
+  examples, so the agent's context isn't flooded.
+- **Errors say what to do next**, with stable codes and exit statuses.
+- **It asks first.** If a command would delete something that could not be backed
+  up, Claude Code stops and asks you.
 
-```
-CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o oops .
-go test ./...
-```
+`oops setup` prints the config for other MCP agents, and `oops guide` prints
+instructions for any agent that can run commands.
+
+## Fast enough to leave on
+
+50,000 files (487 MB), 24-core machine, Linux on WSL2, files already in memory:
+
+| | |
+|---|---|
+| Agent runs a command that only reads | 4 ms |
+| Snapshot before any other command | 57 ms |
+| First save | 0.7 s |
+| Restore the whole deleted folder | 0.9 s |
+
+A snapshot is also taken after each step. Run `./bench.sh` for your own numbers.
+Windows is much slower with many small files: expect seconds, not milliseconds.
+
+## How it works
+
+Saved files are stored once, named by their SHA-256. Files whose size, dates and
+inode have not changed are not read again. Around each agent step, oops saves the
+working folder, your protected folders and any path the command names. Comparing
+the snapshots before and after shows which changes were the agent's.
+
+Old snapshots thin out by themselves: everything for a day, then daily for a
+month, then weekly for a year, within about 50 GB (`OOPS_MAX_STORE`).
+
+### The vault (Linux with systemd)
+
+An agent that runs `rm -rf ~` takes oops's storage with it. `sudo oops vault
+install` adds a small root service that keeps every copy where your own programs
+cannot delete it, using no extra disk space if `/var/lib` and your home folder
+are on the same disk. After a wipe, `oops recover` brings everything back.
 
 ## Know the limits
 
-- **It is not a backup.** Snapshots live on the same computer, in
-  `~/.local/share/oops` (change with `OOPS_HOME`). A dead disk, or an agent that
-  deletes that folder, takes them too.
-- Only folders you saved are protected, only as of the last save.
-- Undo reverts everything under the path since the save, your own edits
-  included. Use a narrow path, `--dry-run` or `--keep-new`.
-- Snapshots are unencrypted copies readable only by your user account. Sensitive
-  files stay in them until `oops clean` drops them.
-- The first save copies everything, so it needs that much free space. Later
-  saves store only changed files.
-- Owner, extended attributes and hard links are not restored. Files it cannot
-  read are listed as `not_protected`.
-- It undoes files only: not emails, databases on servers, or anything online.
+- **It is not a backup.** Everything stays on this computer. A dead disk takes it too.
+- Agents can delete things without naming them, for example inside a script. Only
+  the working folder and protected folders are covered then.
+- If Claude Code runs in your home folder itself, that folder is too big to
+  snapshot. Use `oops protect` for what matters.
+- Automatic snapshots cover up to 200,000 items and 2 GB of new data per place.
+- Edits you make while an agent's command is still running count as the agent's.
+- The vault guards against accidents, not against malware running as you.
+- Snapshots are unencrypted copies in `~/.local/share/oops`, readable by your
+  account only on Linux and macOS.
+- Owner, extended attributes and hard links are not restored.
+- On Windows, an edit that keeps both a file's size and its date goes unnoticed.
+- It undoes files only, not emails, databases on servers or anything online.
+
+## Build
+
+Go 1.27 or newer, no other dependencies: `CGO_ENABLED=0 go build -o oops . && go test ./...`
+
+MIT licensed. Bug reports with a way to reproduce them are very welcome.

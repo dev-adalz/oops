@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -35,6 +34,7 @@ type SaveResult struct {
 	OK        bool     `json:"ok"`
 	ID        string   `json:"id"`
 	Root      string   `json:"root"`
+	Scope     string   `json:"scope,omitempty"`
 	Files     int      `json:"files"`
 	Bytes     int64    `json:"bytes"`
 	Copied    int64    `json:"copied_bytes"`
@@ -53,20 +53,38 @@ func absPath(p string) (string, error) {
 }
 
 func doSave(p, msg string, exclude []string, lim Limits) (*SaveResult, error) {
+	return saveAs("save", p, msg, exclude, lim)
+}
+
+// place turns a path into the folder to anchor a snapshot at and the part of
+// it to cover: a folder covers itself, a file is covered inside its folder, and
+// something that does not exist yet is recorded as absent.
+func place(abs string) (root, scope string) {
+	if fi, err := os.Lstat(abs); err == nil && fi.IsDir() {
+		return abs, ""
+	}
+	root = abs
+	for {
+		scope = filepath.Base(root)
+		root = filepath.Dir(root)
+		if fi, err := os.Stat(root); err == nil && fi.IsDir() || filepath.Dir(root) == root {
+			return root, scope
+		}
+	}
+}
+
+func saveAs(kind, p, msg string, exclude []string, lim Limits) (*SaveResult, error) {
 	t0 := time.Now()
-	root, err := absPath(p)
+	abs, err := absPath(p)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := os.Stat(root)
-	if err != nil {
-		return nil, fail("not_found", "no such folder: "+root, "check the path")
+	if _, err := os.Lstat(abs); err != nil && kind == "save" {
+		return nil, fail("not_found", "no such file or folder: "+abs, "check the path")
 	}
-	if !fi.IsDir() {
-		return nil, fail("not_a_folder", root+" is a file", "save its folder instead: "+filepath.Dir(root))
-	}
-	if !utf8.ValidString(root) {
-		return nil, fail("bad_path", "the folder's path is not valid UTF-8", "rename the folder")
+	root, scope := place(abs)
+	if !utf8.ValidString(root) || !utf8.ValidString(scope) {
+		return nil, fail("bad_path", "the path is not valid UTF-8", "save the folder above it instead")
 	}
 	for _, x := range exclude {
 		if _, err := path.Match(x, ""); err != nil {
@@ -78,20 +96,23 @@ func doSave(p, msg string, exclude []string, lim Limits) (*SaveResult, error) {
 		return nil, err
 	}
 	defer s.close()
-	if within(root, s.dir) {
+	if inside(abs, s.dir) {
 		return nil, fail("bad_path", "that is oops's own storage", "pick another folder")
 	}
-	prev, prevMeta := s.latestSave(root)
-	r, err := scan(root, scanOpts{store: s, exclude: exclude, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files})
+	prev, prevMeta := s.latestSave(root, scope)
+	r, err := scan(root, scanOpts{store: s, exclude: exclude, scope: scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files})
 	if err != nil {
 		return nil, err
 	}
-	out := &SaveResult{OK: true, Root: root, Files: r.files, Bytes: r.bytes, Copied: r.newBytes,
+	out := &SaveResult{OK: true, Root: root, Scope: scope, Files: r.files, Bytes: r.bytes, Copied: r.newBytes,
 		Blocked: head(r.blocked, 20), BlockedN: len(r.blocked)}
-	if msg == "" && prevMeta != nil && strings.Join(prevMeta.Exclude, "\x00") == strings.Join(exclude, "\x00") && sameTree(prev, r.entries) {
+	// A repeated save reuses the last snapshot, but one the user or agent asked
+	// for by name must not hide behind an automatic one.
+	if msg == "" && prevMeta != nil && (kind == "auto" || prevMeta.Kind == "save") &&
+		strings.Join(prevMeta.Exclude, "\x00") == strings.Join(exclude, "\x00") && sameTree(prev, r.entries) {
 		out.ID, out.Unchanged = prevMeta.ID, true
 	} else {
-		m := &Meta{Kind: "save", Root: root, Time: time.Now().UnixNano(), Msg: msg, Files: r.files, Bytes: r.bytes, Exclude: exclude}
+		m := &Meta{Kind: kind, Root: root, Scope: scope, Time: time.Now().UnixNano(), Msg: msg, Files: r.files, Bytes: r.bytes, Exclude: exclude}
 		if err := s.writeSnap(m, r.entries); err != nil {
 			return nil, err
 		}
@@ -101,10 +122,12 @@ func doSave(p, msg string, exclude []string, lim Limits) (*SaveResult, error) {
 	return out, nil
 }
 
-func (s *Store) latestSave(root string) ([]Entry, *Meta) {
+// latestSave finds the newest snapshot of exactly this place, whose hashes can
+// be reused for files that have not changed.
+func (s *Store) latestSave(root, scope string) ([]Entry, *Meta) {
 	ms, _ := s.snaps(root)
 	for _, m := range ms {
-		if m.Kind == "save" {
+		if m.Kind != "undo" && m.Scope == scope {
 			if es, err := s.readEntries(m); err == nil {
 				return es, m
 			}
@@ -159,38 +182,36 @@ func (s *Store) resolve(p, id, kind string) (*Meta, string, error) {
 			return nil, "", err
 		}
 	} else {
-		ms, err := s.snaps(ancestors(abs)...)
+		if kind == "undo" {
+			m, err = s.lastUndo(abs)
+		} else {
+			m, err = s.baseline(abs)
+		}
 		if err != nil {
 			return nil, "", err
-		}
-		for _, c := range ms {
-			if c.Kind != kind {
-				continue
-			}
-			if c.Scope != "" {
-				sc := filepath.Join(c.Root, c.Scope)
-				if !within(abs, sc) && !within(sc, abs) {
-					continue
-				}
-			}
-			m = c
-			break
 		}
 		if m == nil {
 			if kind == "undo" {
 				return nil, "", fail("not_found", "nothing to redo for "+abs, "redo only works after an undo")
 			}
-			return nil, "", fail("not_found", "no snapshot covers "+abs, "run `oops save` before making changes; `oops list` shows what is saved")
+			hint := "run `oops save` before making changes; `oops find <name>` searches everything saved, `oops undo --session` covers whatever the last agent touched"
+			if vaultPresent() {
+				hint += "; if oops's storage was wiped, `oops recover` brings it back"
+			}
+			return nil, "", fail("not_found", "no snapshot covers "+abs, hint)
 		}
 	}
 	scope := ""
 	if abs != "" {
+		if m.Kind == "undo" && inside(m.Root, abs) {
+			abs = m.Root // redo everything that undo covered below here
+		}
 		rel, err := filepath.Rel(m.Root, abs)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		if err != nil || !inside(abs, m.Root) {
 			return nil, "", fail("bad_path", abs+" is outside snapshot "+m.ID+" ("+m.Root+")", "pass a path inside it, or no path")
 		}
 		if rel != "." {
-			scope = rel
+			scope = filepath.ToSlash(rel)
 		}
 	}
 	// A partial snapshot knows nothing about files outside its scope.
@@ -406,6 +427,9 @@ func doDiff(p, id string, limit int) (*DiffResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.Sparse {
+		return nil, fail("usage", "snapshot "+id+" only covers single files; it cannot be compared", "use `oops redo --dry-run`")
+	}
 	old, err := s.readEntries(m)
 	if err != nil {
 		return nil, err
@@ -446,6 +470,7 @@ type undoOpts struct {
 	keepNew  bool
 	limit    int
 	lim      Limits
+	group    string
 }
 
 func doUndo(o undoOpts) (*UndoResult, error) {
@@ -470,7 +495,10 @@ func doUndo(o undoOpts) (*UndoResult, error) {
 	if err := checkParents(m.Root, scope); err != nil {
 		return nil, err
 	}
-	prev, _ := s.latestSave(m.Root)
+	if m.Sparse {
+		return s.applyStates(m, inScope(target, scope), o, t0)
+	}
+	prev, _ := s.latestSave(m.Root, m.Scope)
 	so := scanOpts{exclude: m.Exclude, scope: scope, prev: prev, maxBytes: o.lim.Bytes, maxFiles: o.lim.Files}
 	if !o.dry {
 		so.store = s // everything about to be replaced is saved first
@@ -508,12 +536,15 @@ func doUndo(o undoOpts) (*UndoResult, error) {
 			}
 		}
 		b := &Meta{Kind: "undo", Root: m.Root, Time: time.Now().UnixNano(), Msg: "before going back to " + m.ID,
-			Files: now.files, Bytes: now.bytes, Scope: scope, Exclude: m.Exclude}
+			Files: now.files, Bytes: now.bytes, Scope: scope, Exclude: m.Exclude, Group: o.group}
 		if err := s.writeSnap(b, now.entries); err != nil {
 			return nil, err
 		}
 		r.Backup = b.ID
-		failed = append(failed, s.apply(m.Root, scope, target, ch)...)
+		failed = append(failed, s.apply(m.Root, scope, target, ch, false)...)
+	}
+	if len(ch) == 0 && len(failed) == 0 {
+		r.Hint = "already the same as this snapshot; if something is still missing, `oops find <name>` searches every snapshot"
 	}
 	if len(failed) > 0 {
 		r.OK = false
@@ -547,7 +578,7 @@ func checkParents(root, scope string) error {
 	}
 }
 
-func (s *Store) apply(root, scope string, target []Entry, ch []change) (failed []string) {
+func (s *Store) apply(root, scope string, target []Entry, ch []change, sparse bool) (failed []string) {
 	var mu sync.Mutex
 	bad := func(p string, err error) {
 		var pe *os.PathError
@@ -576,14 +607,14 @@ func (s *Store) apply(root, scope string, target []Entry, ch []change) (failed [
 		if err != nil || !fi.IsDir() {
 			return
 		}
-		mode := fi.Sys().(*syscall.Stat_t).Mode & 07777
+		mode := statEntry(p, fi).Mode
 		if d := dirs[p]; d != nil {
 			final[p] = d.Mode
 		} else {
 			final[p] = mode
 		}
 		if mode&0700 != 0700 {
-			syscall.Chmod(full(p), mode|0700)
+			chmodRaw(full(p), mode|0700)
 		}
 	}
 	if err := os.MkdirAll(root, 0755); err != nil {
@@ -631,9 +662,14 @@ func (s *Store) apply(root, scope string, target []Entry, ch []change) (failed [
 		err := untouched(e)
 		if err == nil {
 			if e.Kind == kindDir {
-				err = syscall.Rmdir(full(e.Path))
+				err = removeDir(full(e.Path))
 			} else {
-				err = syscall.Unlink(full(e.Path))
+				err = removeFile(full(e.Path))
+			}
+		}
+		if err != nil && sparse && e.Kind == kindDir {
+			if des, e2 := os.ReadDir(full(e.Path)); e2 == nil && len(des) > 0 {
+				return // someone else's files are in there; keep the folder
 			}
 		}
 		if err != nil && !os.IsNotExist(err) {
@@ -684,7 +720,7 @@ func (s *Store) apply(root, scope string, target []Entry, ch []change) (failed [
 				}
 				if err == nil {
 					if c.now != nil && c.now.Kind == kindFile && c.now.Hash == c.old.Hash {
-						err = syscall.Chmod(full(c.old.Path), c.old.Mode)
+						err = chmodRaw(full(c.old.Path), c.old.Mode)
 					} else {
 						err = s.restore(c.old, full(c.old.Path), buf)
 					}
@@ -714,7 +750,7 @@ func (s *Store) apply(root, scope string, target []Entry, ch []change) (failed [
 			t := time.Unix(0, d.Mtime)
 			os.Chtimes(full(p), t, t)
 		}
-		if err := syscall.Chmod(full(p), final[p]); err != nil {
+		if err := chmodRaw(full(p), final[p]); err != nil {
 			bad(p, err)
 		}
 	}
@@ -747,14 +783,14 @@ func (s *Store) restore(e *Entry, dst string, buf []byte) error {
 	if err = out.Close(); err != nil {
 		return err
 	}
-	if err = syscall.Chmod(tmp, e.Mode); err != nil {
+	if err = chmodRaw(tmp, e.Mode); err != nil {
 		return err
 	}
 	t := time.Unix(0, e.Mtime)
 	if err = os.Chtimes(tmp, t, t); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return replaceFile(tmp, dst)
 }
 
 type ListItem struct {
@@ -797,77 +833,13 @@ func doList(p string, limit int) (*ListResult, error) {
 		ms = head(ms, limit)
 	}
 	for _, m := range ms {
-		r.Snaps = append(r.Snaps, ListItem{m.ID, m.Kind, time.Unix(0, m.Time).Format(time.RFC3339), m.Root, m.Scope, m.Msg, m.Files, m.Bytes})
+		r.Snaps = append(r.Snaps, item(m))
 	}
 	return r, nil
 }
 
-type CleanResult struct {
-	OK      bool   `json:"ok"`
-	DryRun  bool   `json:"dry_run,omitempty"`
-	Dropped int    `json:"dropped"`
-	Freed   int64  `json:"freed_bytes"`
-	Hint    string `json:"hint,omitempty"`
-}
-
-func doClean(keep int, yes bool) (*CleanResult, error) {
-	s, err := openStore(true)
-	if err != nil {
-		return nil, err
-	}
-	defer s.close()
-	ms, err := s.snaps()
-	if err != nil {
-		return nil, err
-	}
-	r := &CleanResult{OK: true, DryRun: !yes}
-	seen := map[string]int{}
-	live := map[string]bool{}
-	var drop []*Meta
-	for _, m := range ms {
-		if seen[m.Root]++; seen[m.Root] > keep {
-			drop = append(drop, m)
-			continue
-		}
-		es, err := s.readEntries(m)
-		if err != nil {
-			return nil, err // never delete contents while unsure what is in use
-		}
-		for i := range es {
-			if es[i].Kind == kindFile {
-				live[s.objPath(es[i].Hash)] = true
-			}
-		}
-	}
-	r.Dropped = len(drop)
-	if yes {
-		for _, m := range drop {
-			if err := os.Remove(m.path); err != nil {
-				return nil, err
-			}
-		}
-	}
-	err = filepath.WalkDir(filepath.Join(s.dir, "objects"), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || live[p] {
-			return err
-		}
-		if fi, err := d.Info(); err == nil {
-			r.Freed += fi.Size()
-		}
-		if yes {
-			return os.Remove(p)
-		}
-		return nil
-	})
-	if yes {
-		old, _ := filepath.Glob(filepath.Join(s.dir, "tmp", "*"))
-		for _, p := range old {
-			os.Remove(p)
-		}
-	} else {
-		r.Hint = "nothing deleted yet; add --yes to do it"
-	}
-	return r, err
+func item(m *Meta) ListItem {
+	return ListItem{m.ID, m.Kind, time.Unix(0, m.Time).Format(time.RFC3339), m.Root, m.Scope, m.Msg, m.Files, m.Bytes}
 }
 
 func human(n int64) string {

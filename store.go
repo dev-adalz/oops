@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
+	"time"
 )
 
 // Store layout:
@@ -29,7 +29,7 @@ type Store struct {
 
 type Meta struct {
 	ID      string   `json:"id"`
-	Kind    string   `json:"kind"` // "save", or "undo" for the automatic copy taken before an undo
+	Kind    string   `json:"kind"` // "save", "auto" (around an agent's step) or "undo" (taken before an undo)
 	Root    string   `json:"root"`
 	Time    int64    `json:"time"` // unix nanoseconds
 	Msg     string   `json:"msg,omitempty"`
@@ -37,6 +37,8 @@ type Meta struct {
 	Bytes   int64    `json:"bytes"`
 	Scope   string   `json:"scope,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
+	Sparse  bool     `json:"sparse,omitempty"` // lists individual paths and says nothing about others
+	Group   string   `json:"group,omitempty"`  // undo copies that belong to one undo
 	path    string
 }
 
@@ -66,9 +68,11 @@ func realPath(p string) string {
 	return filepath.Join(realPath(parent), filepath.Base(p))
 }
 
-func openStore(exclusive bool) (*Store, error) {
+func openStore(exclusive bool) (*Store, error) { return openStoreWait(exclusive, true) }
+
+func openStoreWait(exclusive, wait bool) (*Store, error) {
 	s := &Store{dir: storePath()}
-	for _, d := range []string{"objects", "snaps", "tmp"} {
+	for _, d := range []string{"objects", "snaps", "tmp", "steps"} {
 		if err := os.MkdirAll(filepath.Join(s.dir, d), 0700); err != nil {
 			return nil, err
 		}
@@ -77,17 +81,7 @@ func openStore(exclusive bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	how := syscall.LOCK_SH
-	if exclusive {
-		how = syscall.LOCK_EX
-	}
-	for {
-		err = syscall.Flock(int(f.Fd()), how)
-		if err != syscall.EINTR {
-			break
-		}
-	}
-	if err != nil {
+	if err := lockFile(f, exclusive, wait); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -168,6 +162,15 @@ func (s *Store) put(f *os.File, h hash.Hash, buf []byte, out *[32]byte) (n, stor
 			err = os.Rename(tmp, dst)
 		}
 	}
+	// Someone else may be storing or reading the same content right now, and
+	// Windows refuses to replace a file in use. Theirs is as good as ours.
+	for i := 0; err != nil && i < 20; i++ {
+		if s.has(*out, n) {
+			return n, 0, nil, nil
+		}
+		time.Sleep(5 * time.Millisecond)
+		err = os.Rename(tmp, dst)
+	}
 	return n, n, nil, err
 }
 
@@ -238,7 +241,10 @@ func (s *Store) writeSnap(m *Meta, es []Entry) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, m.path)
+	if err = os.Rename(tmp, m.path); err == nil {
+		vaultSeal(m)
+	}
+	return err
 }
 
 func (s *Store) readMeta(p string) (*Meta, error) {
@@ -270,6 +276,14 @@ func (s *Store) readEntries(m *Meta) (es []Entry, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if es, err = decode(b); err != nil {
+		return nil, bad
+	}
+	return es, nil
+}
+
+func decode(b []byte) (es []Entry, err error) {
+	bad := errors.New("damaged snapshot")
 	if len(b) < len(magic)+32 {
 		return nil, bad
 	}
@@ -339,6 +353,9 @@ func (s *Store) snaps(roots ...string) ([]*Meta, error) {
 		}
 		for _, de := range des {
 			m, err := s.readMeta(filepath.Join(d, de.Name()))
+			if os.IsNotExist(err) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

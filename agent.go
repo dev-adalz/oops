@@ -3,10 +3,8 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"fmt"
 	"io"
-	"os"
-	"strconv"
+	"path/filepath"
 )
 
 // A small MCP server: newline-delimited JSON-RPC 2.0 over stdio.
@@ -34,14 +32,17 @@ func toolList() []map[string]any {
 	limit := prop("integer", "Max paths to return (default 40, 0 = all)")
 	need := []string{"path"}
 	return []map[string]any{
-		tool("save", "Snapshot a folder so anything done to it can be undone, including by shell commands. Call before changing, moving or deleting a user's files. Fast to repeat.", false, false, need,
-			map[string]any{"path": prop("string", "Absolute path of the folder"), "note": prop("string", "What you are about to do"),
+		tool("save", "Snapshot a file or folder so anything done to it can be undone, including by shell commands. Call before changing, moving or deleting a user's files. Fast to repeat.", false, false, need,
+			map[string]any{"path": prop("string", "Absolute path of the file or folder"), "note": prop("string", "What you are about to do"),
 				"exclude": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names or globs to leave out"}}),
 		tool("diff", "List what was deleted, modified, added or moved since a save. Call after finishing to confirm only intended changes happened.", true, false, need,
 			map[string]any{"path": path, "id": id, "limit": limit}),
 		tool("undo", "Put path back as it was at the save. Reverts EVERY change under path since then, including the user's own, so pass the narrowest path. Can be reversed with redo.", false, true, need,
 			map[string]any{"path": path, "id": id, "limit": limit, "dry_run": prop("boolean", "Only show what would be reverted"),
-				"keep_new": prop("boolean", "Do not remove files created since the save")}),
+				"keep_new":   prop("boolean", "Do not remove files created since the save"),
+				"agent_only": prop("boolean", "Undo only what the agent did this session and keep files the user also edited (needs the Claude Code hooks)")}),
+		tool("find", "Find a lost file or folder by part of its name or a glob in every snapshot, with the id to pass to undo.", true, false, []string{"name"},
+			map[string]any{"name": prop("string", "Part of the name, or a glob like *.jpg"), "limit": limit}),
 		tool("redo", "Reverse the last undo of path.", false, true, need, map[string]any{"path": path, "limit": limit}),
 		tool("list", "List snapshots, newest first.", true, false, nil, map[string]any{"path": path, "limit": limit}),
 	}
@@ -56,6 +57,8 @@ func callTool(name string, raw json.RawMessage) (any, error) {
 		Limit   *int     `json:"limit"`
 		Dry     bool     `json:"dry_run"`
 		KeepNew bool     `json:"keep_new"`
+		Agent   bool     `json:"agent_only"`
+		Name    string   `json:"name"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -67,8 +70,8 @@ func callTool(name string, raw json.RawMessage) (any, error) {
 		limit = *a.Limit
 	}
 	// The server's working directory means nothing to the agent.
-	if (a.Path == "" && name != "list") || (a.Path != "" && a.Path[0] != '/') {
-		return nil, fail("usage", "path must be absolute", "pass the full path, starting with /")
+	if (a.Path == "" && name != "list" && name != "find") || (a.Path != "" && !filepath.IsAbs(a.Path)) {
+		return nil, fail("usage", "path must be absolute", "pass the full path")
 	}
 	lim := Limits{defaultMaxBytes, defaultMaxFiles}
 	switch name {
@@ -77,7 +80,16 @@ func callTool(name string, raw json.RawMessage) (any, error) {
 	case "diff":
 		return doDiff(a.Path, a.ID, limit)
 	case "undo", "redo":
-		return doUndo(undoOpts{path: a.Path, id: a.ID, redo: name == "redo", dry: a.Dry, keepNew: a.KeepNew, limit: limit, lim: lim})
+		o := undoOpts{path: a.Path, id: a.ID, redo: name == "redo", dry: a.Dry, keepNew: a.KeepNew, limit: limit, lim: lim}
+		if name == "redo" {
+			return redoGroup(o)
+		}
+		if a.Agent {
+			return undoSession("", true, o)
+		}
+		return doUndo(o)
+	case "find":
+		return doFind(a.Name, limit)
 	case "list":
 		return doList(a.Path, limit)
 	}
@@ -144,49 +156,4 @@ func handleRPC(line []byte) map[string]any {
 		resp["error"] = map[string]any{"code": -32601, "message": "unknown method " + q.Method}
 	}
 	return resp
-}
-
-// runHook is a Claude Code PreToolUse hook: it saves the working folder before
-// a tool runs. It never blocks the tool, but says so when there is no backup.
-func runHook(in io.Reader, out io.Writer) {
-	var h struct {
-		Cwd  string `json:"cwd"`
-		Tool string `json:"tool_name"`
-	}
-	err := json.NewDecoder(in).Decode(&h)
-	if err == nil && h.Cwd == "" {
-		err = fail("usage", "no working folder given", "")
-	}
-	if err == nil {
-		_, err = doSave(h.Cwd, "", nil, Limits{Bytes: 2e9, Files: 200_000})
-	}
-	if err != nil {
-		writeJSON(out, map[string]string{"systemMessage": "oops could not back up " + strconv.Quote(h.Cwd) + ": " + err.Error()})
-	}
-}
-
-func setupText() string {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = "oops"
-	}
-	q, _ := json.Marshal(exe)
-	hook, _ := json.Marshal(strconv.Quote(exe) + " hook")
-	return fmt.Sprintf(`Nothing has been changed. Pick what you want:
-
-1. Give Claude Code the undo tools:
-     claude mcp add --scope user oops -- %q mcp
-
-2. Other MCP agents: add this to their server config
-     {"mcpServers": {"oops": {"command": %s, "args": ["mcp"]}}}
-
-3. Automatic backup before every risky step (Claude Code settings.json).
-   It covers the folder Claude is working in, up to 200,000 items and 2 GB
-   of new data per step:
-     {"hooks": {"PreToolUse": [{"matcher": "Bash|Write|Edit|NotebookEdit",
-       "hooks": [{"type": "command", "command": %s}]}]}}
-
-4. Any other agent that can run commands: paste in the output of
-     oops guide
-`, exe, q, hook)
 }

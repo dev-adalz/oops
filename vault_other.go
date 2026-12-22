@@ -1,0 +1,16 @@
+//go:build !linux
+
+package main
+
+func vaultPresent() bool  { return false }
+func vaultSeal(*Meta)     {}
+func vaultJournal(string) {}
+func vaultCmd([]string) error {
+	return fail("unsupported", "the vault needs Linux with systemd for now", "use a normal backup as well")
+}
+
+type RecoverResult struct{}
+
+func doRecover() (any, error) {
+	return nil, fail("unsupported", "the vault needs Linux with systemd for now", "")
+}

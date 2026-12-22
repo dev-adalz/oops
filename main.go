@@ -15,49 +15,66 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+var version = "0.2.0"
 
 const help = `oops - instant undo for anything an AI agent does to your files
 
-  oops save [folder] [-m note]     remember how a folder looks right now
-  oops diff [path] [--id ID]       what changed since the last save
-  oops undo [path] [--id ID]       put it back (undo itself can be undone)
+When something went wrong
+  oops undo [path]                 go back to the last save, or to before the
+                                   agent started, whichever is newer
+  oops undo --agent [path]         undo only what the agent did, keep your edits
+  oops undo --session [path]       undo everything since the agent started
+  oops find NAME                   find a lost file in any snapshot
   oops redo [path]                 reverse the last undo
-  oops run [folder] -- command     save, run the command, report what it changed
-  oops list [path]                 saved snapshots, newest first
-  oops clean [--keep N] [--yes]    drop old snapshots and free space
+  oops ui                          see a timeline and click to go back
 
-  oops guide                       short instructions to give an AI agent
-  oops setup                       connect Claude Code and other agents
-  oops mcp                         run as an MCP server (agents start this)
+Before something goes wrong
+  oops save [path] [-m note]       remember how a file or folder looks right now
+  oops protect [folder]            always watch a folder while agents work
+  oops protect --remove folder     stop watching it
+  oops setup claude                snapshot around every Claude Code step
+  oops vault                       keep copies where agents cannot delete them
+
+Also
+  oops diff [path]                 what changed
+  oops run [folder] -- command     save, run a command, report what it changed
+  oops list [path]                 saved snapshots, newest first
+  oops clean [--keep N] [--yes]    free space now (it also tidies up daily)
+  oops recover                     rebuild oops's storage from the vault
+  oops demo                        watch a disaster and a rescue, safely
+  oops guide | setup | mcp         for AI agents
 
 Options
-  --json / --text      output format (JSON is automatic when not a terminal)
-  --dry-run            undo/redo: show what would happen
-  --keep-new           undo: do not remove files created since the save
+  --id ID              undo/diff/redo: use this snapshot
+  --dry-run            undo/redo/setup: show what would happen
+  --keep-new           undo: do not remove files created since
   --exclude NAME       save/run: leave out a name or glob (repeatable)
   --limit N            max paths to print (default 40, 0 = all)
   --max-size SIZE      refuse to copy more than this (default 20GB)
   --max-files N        refuse folders with more items (default 5000000)
+  --json / --text      output format (JSON is automatic when not a terminal)
 
 Exit codes: 0 ok, 1 error, 2 bad usage, 3 not found, 4 too big, 5 partly done
 `
 
-const guide = `oops gives you undo for any folder, including what shell commands do.
+const guide = `oops gives you undo for any file or folder, including what shell commands do.
 
-1. Before changing, moving or deleting a user's files:  oops save <folder>
+1. Before changing, moving or deleting a user's files:  oops save <path>
    It is cheap to repeat: unchanged files are not read or copied again.
-2. After the work:  oops diff <folder>
+2. After the work:  oops diff <path>
    Check that only what you intended changed.
-3. If something is wrong:  oops undo <folder or single file>
-   Undo reverts EVERY change under that path since the save, including the
-   user's own edits, so pass the narrowest path and use --dry-run if unsure.
-   To bring back deleted files but keep new ones, add --keep-new.
+3. If something is wrong, pick the narrowest fix:
+     oops undo <file or folder>    everything under it, the user's edits included
+     oops undo --agent             only agent changes, user's edits stay (needs
+                                   the Claude Code hooks from oops setup)
+     oops find <name>              then: oops undo <path> --id <id>
+   Add --dry-run if unsure, --keep-new to keep files created since.
    oops redo reverses an undo.
 
 Output is one JSON object. "ok": false comes with "error", "message", "hint";
 follow the hint. If "not_protected" is present, those paths have no backup.
-Never run "oops clean" unless the user asks: it deletes history.
+Tell the user about anything listed under "kept_yours" or "failed".
+Never run "oops clean", "oops protect --remove" or "oops setup" unless asked.
 `
 
 type args struct {
@@ -67,12 +84,15 @@ type args struct {
 	exclude []string
 }
 
-var boolFlags = map[string]bool{"json": true, "text": true, "dry-run": true, "keep-new": true, "yes": true}
+var boolFlags = map[string]bool{"json": true, "text": true, "dry-run": true, "keep-new": true, "yes": true,
+	"agent": true, "session": true, "remove": true, "no-open": true, "fast": true}
 
 var allowed = map[string]string{
 	"save": "m exclude max-size max-files", "run": "m exclude max-size max-files limit",
-	"diff": "id limit", "undo": "id limit dry-run keep-new max-size max-files",
+	"diff": "id limit", "undo": "id limit dry-run keep-new agent session max-size max-files",
 	"redo": "id limit dry-run max-size max-files", "list": "limit", "clean": "keep yes",
+	"find": "limit", "protect": "remove max-size max-files", "recover": "", "setup": "dry-run remove",
+	"ui": "no-open port", "demo": "fast",
 }
 
 func usage(msg string) error { return fail("usage", msg, "run `oops help`") }
@@ -147,19 +167,27 @@ func (a *args) limits() (Limits, error) {
 	}
 	l.Files = int64(n)
 	if v, ok := a.flags["max-size"]; ok {
-		up := strings.TrimSuffix(strings.ToUpper(v), "B")
-		mul := 1.0
-		if i := strings.IndexAny(up, "KMGT"); i >= 0 && i == len(up)-1 {
-			mul = map[byte]float64{'K': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12}[up[i]]
-			up = up[:i]
-		}
-		f, err := strconv.ParseFloat(up, 64)
-		if err != nil || !(f > 0 && f*mul < 9e18) {
+		b, err := parseSize(v)
+		if err != nil {
 			return l, usage("--max-size needs a size like 500MB or 100GB")
 		}
-		l.Bytes = int64(f * mul)
+		l.Bytes = b
 	}
 	return l, nil
+}
+
+func parseSize(v string) (int64, error) {
+	up := strings.TrimSuffix(strings.ToUpper(v), "B")
+	mul := 1.0
+	if i := strings.IndexAny(up, "KMGT"); i >= 0 && i == len(up)-1 {
+		mul = map[byte]float64{'K': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12}[up[i]]
+		up = up[:i]
+	}
+	f, err := strconv.ParseFloat(up, 64)
+	if err != nil || !(f > 0 && f*mul < 9e18) {
+		return 0, errors.New("bad size")
+	}
+	return int64(f * mul), nil
 }
 
 func isTTY(f *os.File) bool {
@@ -189,8 +217,15 @@ func cli(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "guide":
 		fmt.Fprint(stdout, guide)
 		return 0
-	case "setup":
-		fmt.Fprint(stdout, setupText())
+	case "vault":
+		if err := vaultCmd(argv[1:]); err != nil {
+			return report(nil, err, true, stdout, stderr)
+		}
+		return 0
+	case "tidy": // started in the background by autoTidy
+		if _, err := doClean(-1, true, false); err != nil {
+			return 1
+		}
 		return 0
 	case "mcp":
 		serveMCP(stdin, stdout)
@@ -214,6 +249,35 @@ func cli(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if name == "run" {
 		return runWrapped(a, text, stdin, stdout, stderr)
 	}
+	switch name {
+	case "setup":
+		msg := setupText()
+		if a.path() == "claude" {
+			msg, err = setupClaude(a.flags["dry-run"] != "", a.flags["remove"] != "")
+		} else if a.path() != "" {
+			err = usage("setup knows about: claude")
+		}
+		if err == nil {
+			fmt.Fprint(stdout, msg)
+			return 0
+		}
+		return report(nil, err, text, stdout, stderr)
+	case "ui":
+		port, err := a.num("port", 0)
+		if err == nil {
+			err = runUI(a.flags["no-open"] == "", port, stdout)
+		}
+		return report(nil, err, text, stdout, stderr)
+	case "demo":
+		pause := 700 * time.Millisecond
+		if a.flags["fast"] != "" {
+			pause = 0
+		}
+		if err := runDemo(stdout, pause); err != nil {
+			return report(nil, err, text, stdout, stderr)
+		}
+		return 0
+	}
 	v, err := dispatch(name, a)
 	return report(v, err, text, stdout, stderr)
 }
@@ -233,16 +297,36 @@ func dispatch(name string, a *args) (any, error) {
 	case "diff":
 		return doDiff(a.path(), a.flags["id"], limit)
 	case "undo", "redo":
-		return doUndo(undoOpts{path: a.path(), id: a.flags["id"], redo: name == "redo",
-			dry: a.flags["dry-run"] != "", keepNew: a.flags["keep-new"] != "", limit: limit, lim: lim})
+		o := undoOpts{path: a.path(), id: a.flags["id"], redo: name == "redo",
+			dry: a.flags["dry-run"] != "", keepNew: a.flags["keep-new"] != "", limit: limit, lim: lim}
+		agent, session := a.flags["agent"] != "", a.flags["session"] != ""
+		if (agent || session) && o.id != "" || agent && session {
+			return nil, usage("use only one of --id, --agent and --session")
+		}
+		if agent || session {
+			return undoSession("", agent, o)
+		}
+		if name == "redo" {
+			return redoGroup(o)
+		}
+		return doUndo(o)
+	case "find":
+		return doFind(a.path(), limit)
+	case "protect":
+		if a.flags["remove"] != "" && a.path() == "" {
+			return nil, usage("name the folder to stop protecting")
+		}
+		return doProtect(a.path(), a.flags["remove"] != "", lim)
+	case "recover":
+		return doRecover()
 	case "list":
 		return doList(a.path(), limit)
 	case "clean":
-		keep, err := a.num("keep", 20)
+		keep, err := a.num("keep", -1)
 		if err != nil {
 			return nil, err
 		}
-		return doClean(keep, a.flags["yes"] != "")
+		return doClean(keep, a.flags["yes"] != "", true)
 	}
 	return nil, usage("unknown command " + name)
 }
@@ -281,6 +365,9 @@ func report(v any, err error, text bool, stdout, stderr io.Writer) int {
 		writeJSON(stdout, v)
 	}
 	if u, ok := v.(*UndoResult); ok && !u.OK {
+		return 5
+	}
+	if u, ok := v.(*SessionUndo); ok && !u.OK {
 		return 5
 	}
 	return 0
@@ -395,7 +482,7 @@ func prose(v any) string {
 	case *UndoResult:
 		switch {
 		case r.Total == 0:
-			p("Nothing to do, it already matches %s.\n", r.Restored)
+			p("Nothing to do, it already matches %s. Still missing something? Try: oops find NAME\n", r.Restored)
 		case r.DryRun:
 			p("Would revert %d changes to get back to %s:\n", r.Total, r.Restored)
 		case r.OK:
@@ -406,6 +493,45 @@ func prose(v any) string {
 		changes(r.Changes)
 		for _, x := range r.Failed {
 			p("  ! %s\n", strconv.Quote(x))
+		}
+	case *SessionUndo:
+		for _, u := range r.Undone {
+			p("%s\n%s", u.Root, prose(u))
+		}
+		if len(r.Undone) == 0 && r.KeptN == 0 {
+			p("Nothing to undo in that session.\n")
+		}
+		if r.KeptN > 0 {
+			p("Left alone, because you changed these too:\n")
+			for _, x := range r.Kept {
+				p("  = %q\n", x)
+			}
+		}
+	case *FindResult:
+		for _, f := range r.Files {
+			state := "missing now"
+			if f.Exists {
+				state = "still there"
+			}
+			t, _ := time.Parse(time.RFC3339, f.When)
+			p("%s  %s  %-11s  %q\n", f.ID, t.Format("2006-01-02 15:04:05"), state, f.Path)
+		}
+		if n := r.Total - len(r.Files); n > 0 {
+			p("... and %d more\n", n)
+		}
+		p("%s\n", r.Hint)
+	case *ProtectResult:
+		if len(r.Protected) == 0 {
+			p("No folders are protected yet. Try: oops protect ~/Documents\n")
+		} else {
+			p("Backed up around every agent step:\n")
+		}
+		for _, x := range r.Protected {
+			p("  %q\n", x)
+		}
+	case *RecoverResult:
+		if js, err := json.Marshal(r); err == nil {
+			p("%s\n", js)
 		}
 	case *ListResult:
 		if r.Total == 0 {
@@ -425,9 +551,9 @@ func prose(v any) string {
 		}
 	case *CleanResult:
 		if r.DryRun {
-			p("Would drop %d snapshots and free %s. Add --yes to do it.\n", r.Dropped, human(r.Freed))
+			p("Would drop %d of %d snapshots and free %s. Add --yes to do it.\n", r.Dropped, r.Dropped+r.Kept, human(r.Freed))
 		} else {
-			p("Dropped %d snapshots, freed %s.\n", r.Dropped, human(r.Freed))
+			p("Dropped %d snapshots, kept %d, freed %s.\n", r.Dropped, r.Kept, human(r.Freed))
 		}
 	}
 	return b.String()

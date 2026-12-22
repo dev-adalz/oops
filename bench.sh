@@ -5,7 +5,7 @@ N=${1:-50000}
 BIN=$(cd "$(dirname "$0")" && pwd)/oops
 T=$(mktemp -d "${TMPDIR:-/tmp}/oops-bench.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-export OOPS_HOME=$T/store
+export OOPS_HOME=$T/store OOPS_NO_TIDY=1 OOPS_VAULT_SOCK=$T/none
 python3 - "$T/data" "$N" <<'P'
 import os,sys
 d,n=sys.argv[1],int(sys.argv[2])
@@ -24,6 +24,9 @@ t "save again, nothing changed" "$BIN" save "$T/data"
 echo x >> "$T/data/0/0/0.dat"
 t "diff, 1 file changed" "$BIN" diff "$T/data"
 t "save, 1 file changed" "$BIN" save "$T/data"
+hook() { printf '{"session_id":"b","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"1","tool_input":{"command":"%s"}}' "$T/data" "$1" | "$BIN" hook; }
+t "agent hook, command that only reads" hook "ls -la"
+t "agent hook, any other command" hook "make thing"
 t "undo, 1 file" "$BIN" undo "$T/data/0/0/0.dat" --id "$("$BIN" list "$T/data" | grep -o '"id":"[^"]*"' | tail -1 | cut -d'"' -f4)"
 "$BIN" save "$T/data" >/dev/null
 rm -rf "$T/data"

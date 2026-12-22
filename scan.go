@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -23,6 +22,7 @@ const (
 	kindDir     = 'd'
 	kindLink    = 'l'
 	kindBlocked = 'u'
+	kindAbsent  = 'x' // only in sparse snapshots: "this path did not exist"
 )
 
 type Entry struct {
@@ -54,23 +54,6 @@ type scanResult struct {
 	blocked  []string
 }
 
-func statEntry(rel string, fi os.FileInfo) Entry {
-	st := fi.Sys().(*syscall.Stat_t)
-	e := Entry{Path: rel, Mode: st.Mode & 07777, Size: st.Size, Ino: st.Ino,
-		Mtime: st.Mtim.Nano(), Ctime: st.Ctim.Nano()}
-	switch st.Mode & syscall.S_IFMT {
-	case syscall.S_IFREG:
-		e.Kind = kindFile
-	case syscall.S_IFDIR:
-		e.Kind, e.Size = kindDir, 0
-	case syscall.S_IFLNK:
-		e.Kind, e.Size = kindLink, 0
-	default:
-		e.Kind, e.Size = kindBlocked, 0
-	}
-	return e
-}
-
 func excluded(rel string, pats []string) bool {
 	for _, p := range pats {
 		if ok, _ := path.Match(p, path.Base(rel)); ok {
@@ -85,6 +68,12 @@ func excluded(rel string, pats []string) bool {
 
 func within(p, scope string) bool {
 	return scope == "" || p == scope || strings.HasPrefix(p, scope+"/")
+}
+
+// inside is within for real filesystem paths.
+func inside(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func scan(root string, o scanOpts) (*scanResult, error) {
@@ -128,7 +117,7 @@ func scan(root string, o scanOpts) (*scanResult, error) {
 			if abs == storeDir || excluded(r, o.exclude) {
 				continue
 			}
-			fi, err := de.Info()
+			fi, err := entryInfo(de, abs)
 			if err != nil {
 				if !os.IsNotExist(err) {
 					local = append(local, Entry{Path: r, Kind: kindBlocked})
@@ -217,12 +206,9 @@ func scan(root string, o scanOpts) (*scanResult, error) {
 			return nil, fail("too_big", fmt.Sprintf("%s would need copying, over the %s limit", human(need), human(o.maxBytes)),
 				"pick a smaller folder, use --exclude, or raise --max-size (e.g. --max-size 100GB)")
 		}
-		var fs syscall.Statfs_t
-		if syscall.Statfs(o.store.dir, &fs) == nil {
-			if free := int64(fs.Bavail) * int64(fs.Bsize); need > free-free/20 {
-				return nil, fail("disk_full", fmt.Sprintf("needs %s but only %s is free", human(need), human(free)),
-					"free some space, or set OOPS_HOME to a bigger disk")
-			}
+		if free, ok := freeBytes(o.store.dir); ok && need > free-free/20 {
+			return nil, fail("disk_full", fmt.Sprintf("needs %s but only %s is free", human(need), human(free)),
+				"free some space, or set OOPS_HOME to a bigger disk")
 		}
 	}
 
@@ -273,7 +259,7 @@ func scan(root string, o scanOpts) (*scanResult, error) {
 // capture hashes one file and, when a store is given, copies it in. Problems
 // reading the file mark it blocked; problems writing the store are returned.
 func capture(root string, e *Entry, s *Store, buf []byte, started int64) (int64, error) {
-	f, err := os.OpenFile(filepath.Join(root, e.Path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openNoFollow(filepath.Join(root, e.Path))
 	if err != nil {
 		if os.IsNotExist(err) {
 			e.Kind = 0
