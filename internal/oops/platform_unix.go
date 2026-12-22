@@ -56,6 +56,7 @@ func chmodRaw(p string, mode uint32) error { return syscall.Chmod(p, mode) }
 func removeDir(p string) error             { return syscall.Rmdir(p) }
 func removeFile(p string) error            { return syscall.Unlink(p) }
 func replaceFile(tmp, dst string) error    { return os.Rename(tmp, dst) }
+func inUse(err error) bool                 { return false }
 func writable(p string) bool               { return syscall.Access(p, 2) == nil }
 
 func signalExit(e *exec.ExitError) int {
