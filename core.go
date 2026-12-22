@@ -111,6 +111,7 @@ func saveAs(kind, p, msg string, exclude []string, lim Limits) (*SaveResult, err
 	if msg == "" && prevMeta != nil && (kind == "auto" || prevMeta.Kind == "save") &&
 		strings.Join(prevMeta.Exclude, "\x00") == strings.Join(exclude, "\x00") && sameTree(prev, r.entries) {
 		out.ID, out.Unchanged = prevMeta.ID, true
+		vaultSeal(prevMeta) // it may be older than the vault
 	} else {
 		m := &Meta{Kind: kind, Root: root, Scope: scope, Time: time.Now().UnixNano(), Msg: msg, Files: r.files, Bytes: r.bytes, Exclude: exclude}
 		if err := s.writeSnap(m, r.entries); err != nil {

@@ -82,8 +82,9 @@ func (v *vaultConn) ask(q string, w io.Writer) error {
 }
 
 func vaultTell(q string) {
-	if !vaultPresent() {
-		return
+	custom := os.Getenv("OOPS_HOME") != "" || os.Getenv("XDG_DATA_HOME") != ""
+	if !vaultPresent() || custom && os.Getenv("OOPS_VAULT_SOCK") == "" {
+		return // the service only looks after the usual storage folder
 	}
 	v, err := dialVault()
 	if err == nil {
@@ -572,11 +573,42 @@ cannot delete them. It is a small root service and needs installing once:
 
   sudo oops vault install        start it now and at every boot
   sudo oops vault uninstall      stop it (the copies stay in /var/lib/oops)
+  oops vault sync                add snapshots made before it was installed
   oops recover                   rebuild oops's storage after it was wiped
 
 It keeps copies for 30 days and uses no extra space if /var/lib is on the same
 disk as your home folder.
 `
+
+// vaultSync hands over everything saved before the vault existed.
+func vaultSync() (int, error) {
+	s, err := openStore(false)
+	if err != nil {
+		return 0, err
+	}
+	defer s.close()
+	v, err := dialVault()
+	if err != nil {
+		return 0, fail("not_found", "no vault is running", "install it first: sudo oops vault install")
+	}
+	defer v.c.Close()
+	ms, err := s.snaps()
+	if err != nil {
+		return 0, err
+	}
+	for i, m := range ms {
+		if err := v.ask("seal "+rootKey(m.Root)+"/"+m.ID, io.Discard); err != nil {
+			return i, err
+		}
+	}
+	js, _ := filepath.Glob(filepath.Join(s.dir, "steps", "*.jsonl"))
+	for _, p := range js {
+		if err := v.ask("journal "+filepath.Base(p), io.Discard); err != nil {
+			return len(ms), err
+		}
+	}
+	return len(ms), nil
+}
 
 const vaultBin = "/usr/local/lib/oops/oops"
 
@@ -597,8 +629,15 @@ func vaultCmd(a []string) error {
 		}
 		return vaultServe(uid, a[2], a[3], a[4])
 	}
+	if a[0] == "sync" && len(a) == 1 {
+		n, err := vaultSync()
+		if err == nil {
+			fmt.Printf("%d snapshots are in the vault.\n", n)
+		}
+		return err
+	}
 	if a[0] != "install" && a[0] != "uninstall" || len(a) != 1 {
-		return usage("vault takes install or uninstall")
+		return usage("vault takes install, sync or uninstall")
 	}
 	uid := os.Getenv("SUDO_UID")
 	if os.Getuid() != 0 || uid == "" || uid == "0" {
@@ -678,6 +717,6 @@ WantedBy=multi-user.target
 	if err := run("systemctl", "restart", name); err != nil {
 		return err
 	}
-	fmt.Println("Vault running. Everything saved from now on is also kept in " + dst)
+	fmt.Println("Vault running. Everything saved from now on is also kept in " + dst + "\nTo add what you saved earlier, run (without sudo): oops vault sync")
 	return nil
 }

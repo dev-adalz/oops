@@ -235,6 +235,7 @@ func saveSame(t Target, lim Limits) (*SaveResult, error) {
 	out := &SaveResult{Root: t.Root, Scope: t.Scope}
 	if pm != nil && len(pm.Exclude) == 0 && sameTree(prev, r.entries) {
 		out.ID = pm.ID
+		vaultSeal(pm)
 		return out, nil
 	}
 	m := &Meta{Kind: "auto", Root: t.Root, Scope: t.Scope, Time: time.Now().UnixNano(), Files: r.files, Bytes: r.bytes}
