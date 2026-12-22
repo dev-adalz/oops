@@ -27,6 +27,34 @@ func TestCompletionScriptsIncludeEveryAllowedCommand(t *testing.T) {
 	}
 }
 
+func TestCompletionFallsBackToFilesForNonOptionWords(t *testing.T) {
+	cases := map[string][]string{
+		"bash": {
+			"if [[ \"$cur\" != -* ]]; then",
+			"COMPREPLY=( $(compgen -f -- \"$cur\") )",
+			"complete -o default -F _oops_completion oops",
+		},
+		"zsh": {
+			"if [[ $PREFIX != -* ]]; then",
+			"_files",
+		},
+		"fish": {
+			"complete -c oops -F -n '__fish_seen_subcommand_from undo; and not string match -q -- \"-*\" (commandline -ct)'",
+		},
+	}
+	for shell, wantParts := range cases {
+		var out, errOut bytes.Buffer
+		if code := cli([]string{"completion", shell}, nil, &out, &errOut); code != 0 {
+			t.Fatalf("completion %s exited %d, stderr %q", shell, code, errOut.String())
+		}
+		for _, want := range wantParts {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("completion %s output missing file fallback %q", shell, want)
+			}
+		}
+	}
+}
+
 func TestCompletionRejectsUnknownShell(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := cli([]string{"completion", "powershell"}, nil, &out, &errOut); code != 2 {

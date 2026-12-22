@@ -353,7 +353,9 @@ func bashCompletion() string {
 	b.WriteString("_oops_completion() {\n  local cur cmd\n  COMPREPLY=()\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n")
 	b.WriteString("  if (( COMP_CWORD == 1 )); then\n    COMPREPLY=( $(compgen -W \"")
 	b.WriteString(strings.Join(completionCommands(), " "))
-	b.WriteString("\" -- \"$cur\") )\n    return\n  fi\n  cmd=\"${COMP_WORDS[1]}\"\n  case \"$cmd\" in\n")
+	b.WriteString("\" -- \"$cur\") )\n    return\n  fi\n  cmd=\"${COMP_WORDS[1]}\"\n")
+	b.WriteString("  if [[ \"$cur\" != -* ]]; then\n    COMPREPLY=( $(compgen -f -- \"$cur\") )\n    return\n  fi\n")
+	b.WriteString("  case \"$cmd\" in\n")
 	for _, name := range completionCommands() {
 		flags := completionFlags(name)
 		if len(flags) == 0 {
@@ -361,7 +363,7 @@ func bashCompletion() string {
 		}
 		fmt.Fprintf(&b, "    %s) COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") ) ;;\n", name, strings.Join(flags, " "))
 	}
-	b.WriteString("  esac\n}\ncomplete -F _oops_completion oops\n")
+	b.WriteString("  esac\n}\ncomplete -o default -F _oops_completion oops\n")
 	return b.String()
 }
 
@@ -369,7 +371,9 @@ func zshCompletion() string {
 	var b strings.Builder
 	b.WriteString("#compdef oops\n_oops() {\n  local -a commands\n  if (( CURRENT == 2 )); then\n    commands=(")
 	b.WriteString(strings.Join(completionCommands(), " "))
-	b.WriteString(")\n    compadd -- $commands\n    return\n  fi\n  case $words[2] in\n")
+	b.WriteString(")\n    compadd -- $commands\n    return\n  fi\n")
+	b.WriteString("  if [[ $PREFIX != -* ]]; then\n    _files\n    return\n  fi\n")
+	b.WriteString("  case $words[2] in\n")
 	for _, name := range completionCommands() {
 		flags := completionFlags(name)
 		if len(flags) == 0 {
@@ -394,6 +398,7 @@ func fishCompletion() string {
 				fmt.Fprintf(&b, "complete -c oops -f -n '__fish_seen_subcommand_from %s' -s %s\n", name, strings.TrimPrefix(flag, "-"))
 			}
 		}
+		fmt.Fprintf(&b, "complete -c oops -F -n '__fish_seen_subcommand_from %s; and not string match -q -- \"-*\" (commandline -ct)'\n", name)
 	}
 	return b.String()
 }
