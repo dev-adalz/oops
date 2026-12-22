@@ -45,6 +45,7 @@ type scanOpts struct {
 	maxBytes int64
 	maxFiles int64
 	keepFree int64
+	maxRead  int64
 }
 
 type scanResult struct {
@@ -203,20 +204,47 @@ func scan(root string, o scanOpts) (*scanResult, error) {
 		need += e.Size
 	}
 	if o.store != nil {
-		if o.maxBytes > 0 && need > o.maxBytes {
-			return nil, fail("too_big", fmt.Sprintf("%s would need copying, over the %s limit", human(need), human(o.maxBytes)),
-				"pick a smaller folder, use --exclude, or raise --max-size (e.g. --max-size 100GB)")
-		}
 		free, ok := freeBytes(o.store.dir)
-		// No amounts in this message: agents hit it on every step, and hooks
-		// only stay quiet about a message they have already shown.
-		if ok && o.keepFree > 0 && need > 0 && need > free-o.keepFree {
-			return nil, fail("disk_full", fmt.Sprintf("the disk is almost full, and automatic snapshots leave %s free", human(o.keepFree)),
-				"free some space, or set OOPS_MIN_FREE lower or OOPS_HOME to a bigger disk")
+		// noRoom says whether copying n more bytes is too much, and why.
+		noRoom := func(n int64) error {
+			switch {
+			case n <= 0:
+				return nil
+			case o.maxBytes > 0 && n > o.maxBytes && o.maxRead > 0:
+				return fail("too_big", fmt.Sprintf("it has over %s to copy; run `oops save` on it once, and later changes are covered", human(o.maxBytes)), "")
+			case o.maxBytes > 0 && n > o.maxBytes:
+				return fail("too_big", fmt.Sprintf("%s would need copying, over the %s limit", human(n), human(o.maxBytes)),
+					"pick a smaller folder, use --exclude, or raise --max-size (e.g. --max-size 100GB)")
+			case ok && o.keepFree > 0 && n > free-o.keepFree:
+				// No amounts in this message or the first one: agents hit them on
+				// every step, and hooks only stay quiet about a message they have
+				// already shown.
+				return fail("disk_full", fmt.Sprintf("the disk is almost full, and automatic snapshots leave %s free", human(o.keepFree)),
+					"free some space, or set OOPS_MIN_FREE lower or OOPS_HOME to a bigger disk")
+			case ok && n > free-free/20:
+				return fail("disk_full", fmt.Sprintf("needs %s but only %s is free", human(n), human(free)),
+					"free some space, or set OOPS_HOME to a bigger disk")
+			}
+			return nil
 		}
-		if ok && need > free-free/20 {
-			return nil, fail("disk_full", fmt.Sprintf("needs %s but only %s is free", human(need), human(free)),
-				"free some space, or set OOPS_HOME to a bigger disk")
+		if o.maxRead > 0 && need > o.maxRead {
+			return nil, fail("too_big", fmt.Sprintf("more than %s changed, too much to read around every step", human(o.maxRead)), "")
+		}
+		if err := noRoom(need); err != nil {
+			// A big file that is already stored in parts may need only a few new
+			// ones. Which ones is known only while reading, so leave those files
+			// out here and count what they really add.
+			edited := o.store.editedBigFiles(entries, todo, o.prev)
+			if edited == 0 {
+				return nil, err
+			}
+			if err := noRoom(need - edited); err != nil {
+				return nil, err
+			}
+			var added atomic.Int64
+			added.Store(need - edited)
+			o.store.adding = func(n int64) error { return noRoom(added.Add(n)) }
+			defer func() { o.store.adding = nil }()
 		}
 	}
 

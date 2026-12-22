@@ -244,7 +244,13 @@ func (s *Store) putParts(f io.Reader, size int64, head []byte, h hash.Hash, out 
 			z := c.next(buf[at:have])
 			p := part{sha256.Sum256(buf[at : at+z]), int64(z)}
 			if dst := s.partPath(p.hash); !sizeIs(dst, p.size) {
-				if err = s.writeNew(dst, buf[at:at+z]); err == nil {
+				if s.adding != nil {
+					err = s.adding(p.size)
+				}
+				if err == nil {
+					err = s.writeNew(dst, buf[at:at+z])
+				}
+				if err == nil {
 					stored += p.size
 				}
 			}
@@ -272,4 +278,25 @@ func (s *Store) writeNew(dst string, b []byte) error {
 		return err
 	}
 	return moveIn(tmp, dst, int64(len(b)))
+}
+
+// editedBigFiles adds up the sizes of files in todo whose previous version is
+// stored in parts. New files are not among them: those are copied in full.
+func (s *Store) editedBigFiles(es []Entry, todo []int, prev []Entry) (n int64) {
+	if !vaultTakesParts() {
+		return 0
+	}
+	j := 0
+	for _, i := range todo { // both lists are sorted by path
+		e := &es[i]
+		for j < len(prev) && prev[j].Path < e.Path {
+			j++
+		}
+		if j < len(prev) && e.Size >= bigFile {
+			if p := &prev[j]; p.Path == e.Path && p.Kind == kindFile && s.hasParts(p.Hash, p.Size) {
+				n += e.Size
+			}
+		}
+	}
+	return
 }

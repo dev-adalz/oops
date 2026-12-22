@@ -31,6 +31,7 @@ const (
 type Limits struct {
 	Bytes, Files int64
 	KeepFree     int64 // disk space a snapshot must leave free
+	Read         int64 // most to read in one go; set for automatic snapshots
 }
 
 type SaveResult struct {
@@ -103,7 +104,7 @@ func saveAs(kind, p, msg string, exclude []string, lim Limits) (*SaveResult, err
 		return nil, fail("bad_path", "that is oops's own storage", "pick another folder")
 	}
 	prev, prevMeta := s.latestSave(root, scope)
-	r, err := scan(root, scanOpts{store: s, exclude: exclude, scope: scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files, keepFree: lim.KeepFree})
+	r, err := scan(root, scanOpts{store: s, exclude: exclude, scope: scope, prev: prev, maxBytes: lim.Bytes, maxFiles: lim.Files, keepFree: lim.KeepFree, maxRead: lim.Read})
 	if err != nil {
 		return nil, err
 	}

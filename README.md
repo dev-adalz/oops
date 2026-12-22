@@ -138,9 +138,10 @@ update it.
   the working folder and protected folders are covered then.
 - If Claude Code runs in your home folder itself, that folder is too big to
   snapshot. Use `oops protect` for what matters.
-- Automatic snapshots cover up to 200,000 items per place, and up to 2 GB of new or
-  changed files. A changed file counts with its full size. Protected folders can
-  hold more.
+- Automatic snapshots cover up to 200,000 items per place and copy up to 2 GB at a
+  time. If a folder holds more, run `oops save` on it once. After that only the
+  changed parts of big files count, as long as no more than 10 GB of files changed
+  since the last snapshot. Protected folders can hold more.
 - Edits you make while an agent's command is still running count as the agent's.
 - The vault guards against accidents, not against malware running as you.
 - Snapshots are unencrypted copies in `~/.local/share/oops`, readable by your

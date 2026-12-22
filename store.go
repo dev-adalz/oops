@@ -25,6 +25,8 @@ import (
 type Store struct {
 	dir  string
 	lock *os.File
+	// adding, when set, is asked before each new part of a file is written.
+	adding func(n int64) error
 }
 
 type Meta struct {
