@@ -435,3 +435,22 @@ func TestSameContentAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSetupSuggestsProtectingSkills(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", d)
+	skills := filepath.Join(d, "skills")
+	if s := nextSteps(); strings.Contains(s, skills) || !strings.Contains(s, "~/Documents") {
+		t.Fatalf("no skills folder: %q", s)
+	}
+	must(t, os.Mkdir(skills, 0755))
+	if s := nextSteps(); !strings.Contains(s, `oops protect "`+skills+`"`) {
+		t.Fatalf("skills folder not suggested: %q", s)
+	}
+	_, err := doProtect(skills, false, big)
+	must(t, err)
+	defer doProtect(skills, true, big)
+	if s := nextSteps(); strings.Contains(s, skills) {
+		t.Fatalf("suggested although already protected: %q", s)
+	}
+}
