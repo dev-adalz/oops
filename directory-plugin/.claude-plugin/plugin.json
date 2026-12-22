@@ -10,5 +10,14 @@
   "homepage": "https://github.com/dev-adalz/oops",
   "repository": "https://github.com/dev-adalz/oops",
   "license": "MIT",
-  "keywords": ["undo", "recovery", "snapshot", "files", "safety"]
+  "keywords": [
+    "undo",
+    "recovery",
+    "snapshot",
+    "files",
+    "safety"
+  ],
+  "documentationUrl": "https://github.com/dev-adalz/oops#readme",
+  "supportUrl": "https://github.com/dev-adalz/oops/issues",
+  "privacyPolicyUrl": "https://github.com/dev-adalz/oops/blob/main/PRIVACY.md"
 }

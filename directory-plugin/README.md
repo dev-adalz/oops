@@ -1,8 +1,13 @@
 # Oops File Recovery
 
 Teaches Claude to take a snapshot before it deletes, moves or bulk-edits your
-files, and to bring files back when something goes wrong. Try asking "snapshot
-this folder, then tidy it up" or "bring back the photos you just deleted".
+files, and to bring files back when something goes wrong.
+
+## Try asking
+
+- "Snapshot my Desktop folder, then sort the files into folders by type."
+- "Bring back the photos you just deleted."
+- "I lost a file called budget.xlsx. Can you find it in my snapshots?"
 
 ## What you need
 
@@ -16,7 +21,8 @@ It works in Claude Code, where Claude can run commands on your computer.
 
 - Before a risky change, Claude runs `oops save` on the folder.
 - If files go missing, Claude finds them, previews the fix, then restores them.
-- Everything stays on your computer. Nothing is uploaded, and there is no account.
+- Snapshots stay on your computer, and there is no account. Claude sees the file
+  names that `oops` prints, as with any command it runs.
 
 ## Limits
 
@@ -25,3 +31,10 @@ It works in Claude Code, where Claude can run commands on your computer.
   step, see `oops setup claude` in the
   [project documentation](https://github.com/dev-adalz/oops).
 - Snapshots are unencrypted copies on the same computer. They are not a backup.
+
+## Help
+
+- Something not working? Run `oops version` in a terminal first. If it is not found,
+  install `oops` and restart Claude Code.
+- [Ask a question or report a problem](https://github.com/dev-adalz/oops/issues)
+- [Privacy policy](https://github.com/dev-adalz/oops/blob/main/PRIVACY.md)
