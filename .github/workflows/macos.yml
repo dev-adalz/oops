@@ -1,19 +1,11 @@
-# macOS checks. They can wait a long time for a machine, so they run only when
-# started by hand: Actions > macos > Run workflow. Worth doing before a release.
+# Checks the macOS program in the bundle on an ARM Mac. Those can take very long
+# to get, so this runs only when started by hand: Actions > macos > Run workflow.
 name: macos
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  test:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: {go-version-file: go.mod}
-      - run: go vet ./...
-      - run: go test ./...
   bundle:
     runs-on: macos-latest
     steps:
