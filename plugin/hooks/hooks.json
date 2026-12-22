@@ -1,0 +1,60 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/check.sh"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__(?!oops__).*(write|edit|delete|remove|move|create|rename|copy).*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "oops",
+            "args": [
+              "hook"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__(?!oops__).*(write|edit|delete|remove|move|create|rename|copy).*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "oops",
+            "args": [
+              "hook"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "^(Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__(?!oops__).*(write|edit|delete|remove|move|create|rename|copy).*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "oops",
+            "args": [
+              "hook"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

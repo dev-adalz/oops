@@ -1,0 +1,14 @@
+{
+  "name": "oops",
+  "description": "Undo for files an AI agent deletes or changes",
+  "owner": {
+    "name": "Adal Bhuiyan"
+  },
+  "plugins": [
+    {
+      "name": "oops-undo",
+      "source": "./plugin",
+      "description": "Undo for files an AI agent deletes or changes, shell commands included. Snapshots around every step, so you can revert the agent and keep your own edits."
+    }
+  ]
+}

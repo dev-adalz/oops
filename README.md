@@ -32,6 +32,13 @@ oops setup claude          # snapshot around every Claude Code step
 oops protect ~/Documents   # always watch the folders you care about
 ```
 
+Prefer a Claude Code plugin? Install `oops` as above, then use this instead of
+`oops setup claude`:
+
+```
+/plugin install oops-undo --marketplace dev-adalz/oops
+```
+
 ## When something goes wrong
 
 | | |

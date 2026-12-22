@@ -1,0 +1,20 @@
+{
+  "name": "oops-undo",
+  "displayName": "Oops Undo",
+  "version": "0.2.0",
+  "description": "Undo for files an AI agent deletes or changes, shell commands included. Snapshots around every step, so you can revert the agent and keep your own edits.",
+  "author": {
+    "name": "Adal Bhuiyan",
+    "url": "https://github.com/dev-adalz"
+  },
+  "homepage": "https://github.com/dev-adalz/oops",
+  "repository": "https://github.com/dev-adalz/oops",
+  "license": "MIT",
+  "keywords": [
+    "undo",
+    "backup",
+    "snapshot",
+    "files",
+    "safety"
+  ]
+}
