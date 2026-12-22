@@ -437,20 +437,26 @@ func TestSameContentAtOnce(t *testing.T) {
 }
 
 func TestSetupSuggestsProtectingSkills(t *testing.T) {
-	d := t.TempDir()
+	d, home := t.TempDir(), t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", d)
-	skills := filepath.Join(d, "skills")
-	if s := nextSteps(); strings.Contains(s, skills) || !strings.Contains(s, "~/Documents") {
-		t.Fatalf("no skills folder: %q", s)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
+	if s := nextSteps(); strings.Contains(s, "skills") || !strings.Contains(s, "~/Documents") {
+		t.Fatalf("no skills folders: %q", s)
 	}
-	must(t, os.Mkdir(skills, 0755))
-	if s := nextSteps(); !strings.Contains(s, `oops protect "`+skills+`"`) {
-		t.Fatalf("skills folder not suggested: %q", s)
+	claude, agents := filepath.Join(d, "skills"), filepath.Join(home, ".agents", "skills")
+	for _, p := range []string{claude, agents} {
+		must(t, os.MkdirAll(p, 0755))
+		if s := nextSteps(); !strings.Contains(s, `oops protect "`+p+`"`) || strings.Count(s, "And your skills") != 1 {
+			t.Fatalf("%s not suggested: %q", p, s)
+		}
 	}
-	_, err := doProtect(skills, false, big)
-	must(t, err)
-	defer doProtect(skills, true, big)
-	if s := nextSteps(); strings.Contains(s, skills) {
-		t.Fatalf("suggested although already protected: %q", s)
+	for _, p := range []string{claude, agents} {
+		_, err := doProtect(p, false, big)
+		must(t, err)
+		defer doProtect(p, true, big)
+		if s := nextSteps(); strings.Contains(s, p) {
+			t.Fatalf("suggested although already protected: %q", s)
+		}
 	}
 }

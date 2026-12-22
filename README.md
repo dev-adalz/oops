@@ -39,8 +39,9 @@ oops setup claude          # snapshot around every Claude Code step
 oops protect ~/Documents   # always watch the folders you care about
 ```
 
-If you write your own Claude Code skills, run `oops protect ~/.claude/skills` too.
-They sit outside your project, so a script could change them unnoticed. Don't
+If you write your own skills, run `oops protect ~/.claude/skills` too, and the same
+for `~/.agents/skills` if you have it. They sit outside your project, so a script
+could change them unnoticed. Don't
 protect all of `~/.claude`: your session transcripts are in there and change
 all the time.
 

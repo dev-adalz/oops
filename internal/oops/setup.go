@@ -49,18 +49,27 @@ func claudeDir() string {
 func claudeSettings() string { return realPath(filepath.Join(claudeDir(), "settings.json")) }
 
 // nextSteps suggests folders to protect. Skills sit outside the project, so a
-// script that changes them would go unnoticed. The rest of Claude's folder is
-// not suggested: it holds transcripts, which are written to all the time.
+// script that changes them would go unnoticed. Several agents share the ones in
+// ~/.agents. The rest of Claude's folder is not suggested: it holds
+// transcripts, which are written to all the time.
 func nextSteps() string {
 	msg := "Worth doing next:\n  oops protect ~/Documents\n"
-	skills := filepath.Join(claudeDir(), "skills")
-	if fi, err := os.Stat(skills); err != nil || !fi.IsDir() {
-		return msg
+	home, _ := os.UserHomeDir()
+	done := protectedList()
+	title := "And your skills:\n"
+	for _, d := range []string{filepath.Join(claudeDir(), "skills"), filepath.Join(home, ".agents", "skills")} {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			continue
+		}
+		abs, err := absPath(d)
+		if err != nil || slices.Contains(done, abs) {
+			continue
+		}
+		done = append(done, abs) // one may be a link to the other
+		msg += title + "  oops protect \"" + d + "\"\n"
+		title = ""
 	}
-	if abs, err := absPath(skills); err == nil && slices.Contains(protectedList(), abs) {
-		return msg
-	}
-	return msg + "And your skills:\n  oops protect \"" + skills + "\"\n"
+	return msg
 }
 
 func isOurs(group any) bool {
