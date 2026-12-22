@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -155,7 +154,7 @@ func uiHandler(token, host string) http.Handler {
 		es, _ := s.readEntries(m)
 		for i := range es {
 			if es[i].Path == q.Get("p") && es[i].Kind == kindFile {
-				f, err := os.Open(s.objPath(es[i].Hash))
+				f, err := s.open(es[i].Hash)
 				if err != nil {
 					break
 				}

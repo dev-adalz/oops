@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("OOPS_NO_TIDY", "1")
 	os.Setenv("OOPS_MIN_FREE", "1B") // the test machine's disk may be nearly full
 	os.Setenv("OOPS_VAULT_SOCK", filepath.Join(d, "no-vault"))
+	bigFile = 200 << 10 // so that the random tests cover files stored in parts
 	c := m.Run()
 	os.RemoveAll(d)
 	os.Exit(c)

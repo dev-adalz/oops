@@ -820,6 +820,8 @@ func doClean(keep int, yes, wait bool) (*CleanResult, error) {
 	}
 	// Count users of each object so the size cap can be applied oldest first.
 	uses, size := map[[32]byte]int{}, map[[32]byte]int64{}
+	lists := map[[32]byte][]part{} // files stored in parts
+	partUses := map[[32]byte]int{}
 	per := map[string][][32]byte{}
 	newest := map[string]bool{}
 	pinned := map[string]bool{}
@@ -847,7 +849,24 @@ func doClean(keep int, yes, wait bool) (*CleanResult, error) {
 	}
 	r := &CleanResult{OK: true, DryRun: !yes}
 	for h := range uses {
-		r.Size += size[h]
+		if sizeIs(s.objPath(h), size[h]) {
+			r.Size += size[h]
+			continue
+		}
+		ps, _, err := s.readParts(h)
+		if os.IsNotExist(err) || err == errBadList {
+			r.Size += size[h]
+			continue
+		}
+		if err != nil {
+			return nil, err // as above
+		}
+		lists[h] = ps
+		for _, p := range ps {
+			if partUses[p.hash]++; partUses[p.hash] == 1 {
+				r.Size += p.size
+			}
+		}
 	}
 	if keep < 0 {
 		for i := len(ms) - 1; i >= 0 && r.Size > maxStore(); i-- {
@@ -859,7 +878,16 @@ func doClean(keep int, yes, wait bool) (*CleanResult, error) {
 			for _, h := range per[m.ID] {
 				if uses[h]--; uses[h] == 0 {
 					delete(uses, h)
-					r.Size -= size[h]
+					ps, inParts := lists[h]
+					if !inParts {
+						r.Size -= size[h]
+					}
+					for _, p := range ps {
+						if partUses[p.hash]--; partUses[p.hash] == 0 {
+							delete(partUses, p.hash)
+							r.Size -= p.size
+						}
+					}
 				}
 			}
 		}
@@ -867,6 +895,12 @@ func doClean(keep int, yes, wait bool) (*CleanResult, error) {
 	live := make(map[string]bool, len(uses))
 	for h := range uses {
 		live[s.objPath(h)] = true
+		if _, ok := lists[h]; ok {
+			live[s.bigPath(h)] = true
+		}
+	}
+	for h := range partUses {
+		live[s.partPath(h)] = true
 	}
 	r.Dropped = len(drop)
 	r.Kept = len(ms) - len(drop)
@@ -885,7 +919,10 @@ func doClean(keep int, yes, wait bool) (*CleanResult, error) {
 			}
 		}
 	}
-	err = filepath.WalkDir(filepath.Join(s.dir, "objects"), func(p string, d os.DirEntry, err error) error {
+	sweep := func(p string, d os.DirEntry, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
 		if err != nil || d.IsDir() || live[p] {
 			return err
 		}
@@ -896,7 +933,12 @@ func doClean(keep int, yes, wait bool) (*CleanResult, error) {
 			return os.Remove(p)
 		}
 		return nil
-	})
+	}
+	for _, kind := range []string{"objects", "big", "parts"} { // lists before what they list
+		if err = filepath.WalkDir(filepath.Join(s.dir, kind), sweep); err != nil {
+			break
+		}
+	}
 	if yes {
 		old, _ := filepath.Glob(filepath.Join(s.dir, "tmp", "*"))
 		for _, p := range old {

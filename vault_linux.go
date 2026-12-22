@@ -32,6 +32,7 @@ import (
 // Protocol, one request per line on a unix socket:
 //
 //	seal <root>/<id>   journal <name>   list   snap <root>/<id>   obj <sha256>   step <name>
+//	big <sha256>   part <sha256>   takes-parts
 //
 // Every reply is "ok <length>\n<bytes>" or "err <message>\n".
 
@@ -81,10 +82,29 @@ func (v *vaultConn) ask(q string, w io.Writer) error {
 	return errors.New(strings.TrimPrefix(line, "err "))
 }
 
-func vaultTell(q string) {
+// vaultInUse: the service only looks after the usual storage folder.
+func vaultInUse() bool {
 	custom := os.Getenv("OOPS_HOME") != "" || os.Getenv("XDG_DATA_HOME") != ""
-	if !vaultPresent() || custom && os.Getenv("OOPS_VAULT_SOCK") == "" {
-		return // the service only looks after the usual storage folder
+	return vaultPresent() && !(custom && os.Getenv("OOPS_VAULT_SOCK") == "")
+}
+
+// vaultTakesParts is false for a service installed before 0.4, which would not
+// find big files stored in parts. They are stored whole until it is updated.
+func vaultTakesParts() bool {
+	if !vaultInUse() {
+		return true
+	}
+	v, err := dialVault()
+	if err != nil {
+		return false
+	}
+	defer v.c.Close()
+	return v.ask("takes-parts", io.Discard) == nil
+}
+
+func vaultTell(q string) {
+	if !vaultInUse() {
+		return
 	}
 	v, err := dialVault()
 	if err == nil {
@@ -168,8 +188,26 @@ func doRecover() (any, error) {
 		}
 		for i := range es {
 			if e := &es[i]; e.Kind == kindFile && !s.has(e.Hash, e.Size) {
-				if err := fetch("obj "+hex.EncodeToString(e.Hash[:]), s.objPath(e.Hash)); err != nil {
-					return nil, err
+				x := hex.EncodeToString(e.Hash[:])
+				if err := fetch("obj "+x, s.objPath(e.Hash)); err != nil {
+					var list bytes.Buffer
+					if v.ask("big "+x, &list) != nil {
+						return nil, err
+					}
+					ps, _, err := decodeParts(list.Bytes())
+					if err != nil {
+						return nil, err
+					}
+					for _, p := range ps {
+						if dst := s.partPath(p.hash); !sizeIs(dst, p.size) {
+							if err := fetch("part "+hex.EncodeToString(p.hash[:]), dst); err != nil {
+								return nil, err
+							}
+						}
+					}
+					if err := s.writeNew(s.bigPath(e.Hash), list.Bytes()); err != nil {
+						return nil, err
+					}
 				}
 				r.Bytes += e.Size
 			}
@@ -204,10 +242,8 @@ type vault struct {
 	uid, gid int
 	src, dst string
 	mu       sync.RWMutex // held for writing while expiring
-	have     sync.Map     // object name -> true
+	have     sync.Map     // "objects/ab/cdef..." -> true
 }
-
-func (v *vault) obj(x string) string { return filepath.Join(v.dst, "objects", x[:2], x[2:]) }
 
 // open opens a file below the user's storage. os.Root keeps it inside, and we
 // only ever accept regular files the user owns (or that we sealed earlier), so
@@ -234,19 +270,59 @@ func (v *vault) open(rel string) (*os.File, *syscall.Stat_t, error) {
 }
 
 func (v *vault) sealObject(e *Entry) error {
-	x := hex.EncodeToString(e.Hash[:])
-	if _, ok := v.have.Load(x); ok {
+	big := shard("", "big", e.Hash)
+	if _, ok := v.have.Load(big); ok {
 		return nil
 	}
-	f, st, err := v.open(filepath.Join("objects", x[:2], x[2:]))
+	err := v.sealFile(shard("", "objects", e.Hash), e.Size)
+	if !os.IsNotExist(err) {
+		return err
+	}
+	f, _, e2 := v.open(big)
+	if e2 != nil {
+		return err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<30))
+	if err != nil {
+		return err
+	}
+	ps, total, err := decodeParts(b)
+	if err != nil {
+		return err
+	}
+	if total != e.Size {
+		return errors.New("wrong size: " + big)
+	}
+	for _, p := range ps {
+		if err := v.sealFile(shard("", "parts", p.hash), p.size); err != nil {
+			return err
+		}
+	}
+	dst := filepath.Join(v.dst, big)
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return err
+	}
+	if err := copyTo(bytes.NewReader(b), dst); err != nil {
+		return err
+	}
+	v.have.Store(big, true)
+	return nil
+}
+
+func (v *vault) sealFile(rel string, size int64) error {
+	if _, ok := v.have.Load(rel); ok {
+		return nil
+	}
+	f, st, err := v.open(rel)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if st.Size != e.Size {
-		return errors.New("wrong size: " + x)
+	if st.Size != size {
+		return errors.New("wrong size: " + rel)
 	}
-	dst := v.obj(x)
+	dst := filepath.Join(v.dst, rel)
 	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
 		return err
 	}
@@ -265,7 +341,7 @@ func (v *vault) sealObject(e *Entry) error {
 			return err
 		}
 	}
-	v.have.Store(x, true)
+	v.have.Store(rel, true)
 	return nil
 }
 
@@ -424,8 +500,11 @@ func (v *vault) serve(c net.Conn, op, arg string) bool {
 		err, done = send(filepath.Join(v.dst, "snaps", arg)), true
 	case op == "step" && stepName.MatchString(arg):
 		err, done = send(filepath.Join(v.dst, "steps", arg)), true
-	case op == "obj" && objName.MatchString(arg):
-		err, done = send(v.obj(arg)), true
+	case (op == "obj" || op == "big" || op == "part") && objName.MatchString(arg):
+		dir := map[string]string{"obj": "objects", "big": "big", "part": "parts"}[op]
+		err, done = send(filepath.Join(v.dst, dir, arg[:2], arg[2:])), true
+	case op == "takes-parts" && arg == "":
+		err = nil
 	case op == "list":
 		var b strings.Builder
 		ps, _ := filepath.Glob(filepath.Join(v.dst, "snaps", "*", "*"))
@@ -495,23 +574,47 @@ func (v *vault) expire(now time.Time) error {
 			}
 			for k := range es {
 				if es[k].Kind == kindFile {
-					live[hex.EncodeToString(es[k].Hash[:])] = true
+					live[shard("", "objects", es[k].Hash)] = true
+					live[shard("", "big", es[k].Hash)] = true
 				}
 			}
 		}
 	}
-	return filepath.WalkDir(filepath.Join(v.dst, "objects"), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	for _, kind := range []string{"objects", "big", "parts"} { // lists before what they list
+		err := filepath.WalkDir(filepath.Join(v.dst, kind), func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(v.dst, p)
+			if err != nil {
+				return err
+			}
+			if !live[rel] {
+				v.have.Delete(rel)
+				return os.Remove(p)
+			}
+			if kind == "big" {
+				b, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				ps, _, err := decodeParts(b)
+				if err != nil { // half-written by a crash, like a snapshot above
+					v.have.Delete(rel)
+					return os.Remove(p)
+				}
+				for _, x := range ps {
+					live[shard("", "parts", x.hash)] = true
+				}
+			}
+			v.have.Store(rel, true)
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-		x := filepath.Base(filepath.Dir(p)) + d.Name()
-		if live[x] {
-			v.have.Store(x, true)
-			return nil
-		}
-		v.have.Delete(x)
-		return os.Remove(p)
-	})
+	}
+	return nil
 }
 
 func vaultServe(uid int, src, dst, sock string) error {
@@ -521,7 +624,7 @@ func vaultServe(uid int, src, dst, sock string) error {
 	}
 	gid, _ := strconv.Atoi(u.Gid)
 	v := &vault{uid: uid, gid: gid, src: src, dst: dst}
-	for _, d := range []string{"objects", "snaps", "steps"} {
+	for _, d := range []string{"objects", "big", "parts", "snaps", "steps"} {
 		if err := os.MkdirAll(filepath.Join(dst, d), 0700); err != nil {
 			return err
 		}

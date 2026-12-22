@@ -100,8 +100,11 @@ inode have not changed are not read again. Around each agent step, oops saves th
 working folder, your protected folders and any path the command names. Comparing
 the snapshots before and after shows which changes were the agent's.
 
-Unchanged files take no extra space, however many snapshots there are. A changed
-file is stored again in full: a 200 MB file edited three times takes about 800 MB.
+Unchanged files take no extra space, however many snapshots there are. Files over
+8 MB are stored in parts, and only the parts that changed are stored again: 11
+versions of a 113 MB database, with small edits in between, take about 160 MB.
+Smaller files, and files that are rewritten completely, such as zips and
+re-encoded videos, are stored again in full.
 
 Old snapshots thin out by themselves: everything for a day, then daily for a
 month, then weekly for a year. This runs about once a day and aims for 50 GB
@@ -115,6 +118,8 @@ An agent that runs `rm -rf ~` takes oops's storage with it. `sudo oops vault
 install` adds a small root service that keeps every copy where your own programs
 cannot delete it, using no extra disk space if `/var/lib` and your home folder
 are on the same disk. After a wipe, `oops recover` brings everything back.
+After updating oops, run `sudo oops vault install` again to update the service. A
+service from before 0.4 still works, but big files are then stored in full.
 
 ## Know the limits
 
