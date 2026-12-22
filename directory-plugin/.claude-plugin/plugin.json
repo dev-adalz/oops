@@ -1,7 +1,7 @@
 {
   "name": "oops-file-recovery",
   "displayName": "Oops File Recovery",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Teaches Claude to snapshot files before risky changes and bring back anything deleted or overwritten, using the free oops program.",
   "author": {
     "name": "Adal Bhuiyan",

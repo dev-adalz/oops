@@ -27,9 +27,11 @@ It works in Claude Code, where Claude can run commands on your computer.
 ## Limits
 
 - Only files that were snapshotted beforehand can be recovered.
-- Claude decides when to take a snapshot. Nothing runs automatically.
-- The plugin does not install anything or change your Claude settings. Snapshots
-  do stay on your disk, in the `oops` storage folder.
+- With the plugin alone, Claude decides when to take a snapshot. For automatic
+  snapshots around every step, run `oops setup claude`. It changes your Claude
+  Code settings: preview with `--dry-run`, take it out again with `--remove`.
+- The plugin does not install anything or change your Claude settings by itself.
+  Snapshots do stay on your disk, in the `oops` storage folder.
 - Snapshots are unencrypted copies on the same computer. They are not a backup.
 
 ## Help
