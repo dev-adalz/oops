@@ -12,6 +12,9 @@ step that could change them, so there is something to go back to.
 An agent told to tidy a desktop
 [deleted about 15 years of family photos](https://ucstrategies.com/news/i-nearly-had-a-heart-attack-claude-ai-wipes-15000-family-photos-in-minutes/).
 Another [wiped a professor's syllabus and a year of lecture notes](https://www.tomshardware.com/tech-industry/artificial-intelligence/rogue-claude-ai-tasked-with-renumbering-pages-accidentally-deletes-law-professors-entire-syllabus-one-year-of-lecture-notes-youre-right-to-be-angry-i-deleted-your-files-through-my-own-carelessness-humbled-agent-admits).
+Both got their files back, but only because iCloud and Dropbox still had copies.
+Most folders have no such luck.
+
 `rm` has no recycle bin. `oops` gives you one that works for every file, folder
 and command.
 
