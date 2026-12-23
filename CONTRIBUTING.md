@@ -44,6 +44,7 @@ The code is in `internal/oops`. The `main.go` at the top only starts it, and
 | `store.go`, `parts.go` | saves snapshots and the parts of big files |
 | `core.go` | save, diff, undo and restoring files |
 | `hook.go`, `setup.go`, `session.go` | Claude Code hooks and what each step did |
+| `setup_pi.go`, `pi.ts` | the pi extension, which passes pi's steps to `oops hook` |
 | `agent.go` | the MCP server |
 | `ui.go`, `ui.html` | the timeline |
 | `platform_*.go`, `vault_*.go` | the parts that differ per system |

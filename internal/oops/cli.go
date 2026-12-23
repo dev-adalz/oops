@@ -34,6 +34,7 @@ Before something goes wrong
   oops protect [folder]            always watch a folder while agents work
   oops protect --remove folder     stop watching it
   oops setup claude                snapshot around every Claude Code step
+  oops setup pi                    the same for the pi coding agent
   oops vault                       keep copies where agents cannot delete them
 
 Also
@@ -68,7 +69,7 @@ const guide = `oops gives you undo for any file or folder, including what shell 
 3. If something is wrong, pick the narrowest fix:
      oops undo <file or folder>    everything under it, the user's edits included
      oops undo --agent             only agent changes, user's edits stay (needs
-                                   the Claude Code hooks from oops setup)
+                                   oops setup claude or oops setup pi)
      oops find <name>              then: oops undo <path> --id <id>
    Add --dry-run if unsure, --keep-new to keep files created since.
    oops redo reverses an undo.
@@ -257,10 +258,14 @@ func cli(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch name {
 	case "setup":
 		msg := setupText()
-		if a.path() == "claude" {
-			msg, err = setupClaude(a.flags["dry-run"] != "", a.flags["remove"] != "")
-		} else if a.path() != "" {
-			err = usage("setup knows about: claude")
+		switch dry, remove := a.flags["dry-run"] != "", a.flags["remove"] != ""; a.path() {
+		case "":
+		case "claude":
+			msg, err = setupClaude(dry, remove)
+		case "pi":
+			msg, err = setupPi(dry, remove)
+		default:
+			err = usage("setup knows about: claude, pi")
 		}
 		if err == nil {
 			fmt.Fprint(stdout, msg)

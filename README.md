@@ -36,6 +36,7 @@ Then:
 ```sh
 oops demo                  # watch a disaster and a rescue in a throwaway folder
 oops setup claude          # snapshot around every Claude Code step
+oops setup pi              # the same for the pi coding agent
 oops protect ~/Documents   # always watch the folders you care about
 ```
 
@@ -86,7 +87,7 @@ files that only shell commands such as `rm` and `mv` touched. `oops` does.
   examples, so the agent's context isn't flooded.
 - **Errors say what to do next**, with stable codes and exit statuses.
 - **It asks first.** If a command would delete something that could not be backed
-  up, Claude Code stops and asks you.
+  up, Claude Code or pi stops and asks you.
 
 `oops setup` prints the config for other MCP agents, and `oops guide` prints
 instructions for any agent that can run commands.
