@@ -163,7 +163,7 @@ func (s *Store) pickSession(id, abs string) ([]Step, error) {
 			}
 		}
 	}
-	return nil, fail("not_found", "no agent session is recorded here", "sessions are recorded once `oops setup claude` is done; `oops list` shows other saves")
+	return nil, fail("not_found", "no agent session is recorded here", "sessions are recorded once `oops setup claude` or `oops setup pi` is done; `oops list` shows other saves")
 }
 
 type SessionUndo struct {

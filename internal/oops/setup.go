@@ -30,6 +30,9 @@ func setupText() string {
   oops setup claude --dry-run   show the change without making it
   oops setup claude --remove    take it out again
 
+pi, in one step (adds one file to ~/.pi/agent/extensions):
+  oops setup pi                 a snapshot around every step
+
 Other MCP agents: add this to their server config
   {"mcpServers": {"oops": {"command": %s, "args": ["mcp"]}}}
 
